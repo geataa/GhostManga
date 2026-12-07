@@ -38,6 +38,7 @@ public:
     virtual void DownloadChapter(const std::wstring& chapterDir, const std::wstring& seriesName, const std::wstring& chapterName) = 0;
     virtual void ReloadCurrentChapter() = 0;
     virtual void OpenCurrentInDefaultBrowser() {}
+    virtual void OpenIssueReportModal() {}
     virtual bool NavigateChapter(int delta) = 0;
     virtual bool OpenChapterByIndex(int index) = 0;
     virtual const std::vector<OnlineChapter>& GetCurrentChapters() const = 0;
@@ -79,6 +80,17 @@ public:
     void SetSourceMirror(const std::wstring& mirror) { m_mirror = mirror; }
     const std::wstring& SourceMirror() const { return m_mirror; }
     int CurrentPageIndex() const;
+    int TotalPageCount() const { return (int)m_pages.size(); }
+    int LoadedPageCount() const {
+        int n = 0;
+        for (const auto& p : m_pages) if (p.probed && !p.failed) ++n;
+        return n;
+    }
+    int FailedPageCount() const {
+        int n = 0;
+        for (const auto& p : m_pages) if (p.failed) ++n;
+        return n;
+    }
     void GoToPage(int page);
     void CheckProgressiveOnDisk();
     void OnPageDownloaded(int index, int totalPages, const std::wstring& pagePath);

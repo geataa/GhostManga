@@ -398,6 +398,14 @@ void MainWindow::RunCommand(Cmd c) {
         ShellExecuteW(m_hwnd, L"open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         break;
     }
+    case Cmd::OpenErrorReportLog: {
+        const std::wstring logPath = diag::IssueReporter::ReportLogPath();
+        if (GetFileAttributesW(logPath.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            fileio::WriteAtomic(logPath, "# GhostManga Manga Error Reports Log (Single-File Diagnostic Store)\r\n\r\n");
+        }
+        ShellExecuteW(m_hwnd, L"open", logPath.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        break;
+    }
     case Cmd::OpenUrl: {
         std::wstring url;
         url.swap(m_pendingUrl);
@@ -550,9 +558,17 @@ void MainWindow::SetView(View v) {
 }
 
 void MainWindow::Back() {
+    if (m_issueModalOpen) {
+        m_issueModalOpen = false;
+        m_issueNoteInput.focused = false;
+        m_issueTokenInput.focused = false;
+        m_dirty = true;
+        return;
+    }
     if (m_drawerOpen) { m_drawerOpen = false; m_dirty = true; return; }
     if (m_view == View::Browser) { CloseBrowser(); return; }
     if (m_view == View::Reader && ActiveReader()->ClosePopups()) { m_dirty = true; return; }
+    if (LibraryVisible() && m_library.HasOpenOverlay() && m_library.OnKey(VK_ESCAPE, false, false)) { m_dirty = true; return; }
     if (m_fullscreen) { DoToggleFullscreen(); return; }
     if (m_view == View::Reader) { ActivateTab(0); return; }
     if (m_view == View::Settings) {
@@ -566,6 +582,184 @@ void MainWindow::ImportAmrDialog() { Post(Cmd::ImportAmr); }
 void MainWindow::ExportBackupDialog() { Post(Cmd::ExportBackup); }
 void MainWindow::OpenDataFolder() { Post(Cmd::OpenDataFolder); }
 void MainWindow::OpenDownloadsFolder() { Post(Cmd::OpenDownloadsFolder); }
+void MainWindow::OpenErrorReportLog() { Post(Cmd::OpenErrorReportLog); }
+
+static bool CopyUtf8ToWindowClipboard(HWND owner, const std::string& utf8Text) {
+    const std::wstring wide = FromUtf8(utf8Text);
+    if (!OpenClipboard(owner)) return false;
+    EmptyClipboard();
+    const SIZE_T bytes = (wide.size() + 1) * sizeof(wchar_t);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    if (!mem) {
+        CloseClipboard();
+        return false;
+    }
+    void* dst = GlobalLock(mem);
+    if (dst) {
+        memcpy(dst, wide.c_str(), bytes);
+        GlobalUnlock(mem);
+        if (!SetClipboardData(CF_UNICODETEXT, mem)) {
+            GlobalFree(mem);
+            CloseClipboard();
+            return false;
+        }
+    } else {
+        GlobalFree(mem);
+        CloseClipboard();
+        return false;
+    }
+    CloseClipboard();
+    return true;
+}
+
+diag::IssueReportData MainWindow::BuildCurrentIssueReportData() const {
+    static const wchar_t* kCategories[] = {
+        L"Sayfalar Yüklenmiyor",
+        L"Eksik Sayfa Var",
+        L"Bozuk / Yanlış Bölüm",
+        L"Koruma / Cloudflare Engeli"
+    };
+
+    diag::IssueReportData d;
+    const int catIdx = std::clamp(m_issueCategoryIdx, 0, 3);
+    d.category = kCategories[catIdx];
+    d.userNote = m_issueNoteInput.text;
+
+    if (m_activeTab > 0 && m_activeTab < (int)m_tabs.size()) {
+        const AppTab& tab = m_tabs[m_activeTab];
+        d.mangaTitle = tab.mangaTitle.empty() ? tab.title : tab.mangaTitle;
+        d.mirrorName = tab.mirror;
+        d.mangaUrl = tab.mangaUrl;
+        d.chapterTitle = tab.chapterTitle;
+        d.chapterUrl = tab.chapterUrl;
+        if ((d.chapterUrl.empty() || d.chapterUrl == "__FIRST__" || d.chapterUrl == "__LAST__") && !tab.chapters.empty()) {
+            if (tab.chapterIndex >= 0 && tab.chapterIndex < (int)tab.chapters.size()) {
+                d.chapterUrl = tab.chapters[(size_t)tab.chapterIndex].url;
+            } else if (d.chapterUrl == "__FIRST__") {
+                d.chapterUrl = tab.chapters.back().url;
+            } else {
+                d.chapterUrl = tab.chapters.front().url;
+            }
+        }
+        d.chapterIndex = tab.chapterIndex;
+        d.totalChapters = (int)tab.chapters.size();
+        d.tabLoading = tab.loading;
+        d.tabFailed = tab.failed;
+        d.tabStatus = tab.statusMessage;
+        if (tab.reader) {
+            if (d.mangaTitle.empty()) d.mangaTitle = tab.reader->SeriesName();
+            if (d.chapterTitle.empty()) d.chapterTitle = tab.reader->ChapterName();
+            if (d.mirrorName.empty() && !tab.reader->SourceMirror().empty()) d.mirrorName = ToUtf8(tab.reader->SourceMirror());
+            d.totalPages = tab.reader->TotalPageCount();
+            d.loadedPages = tab.reader->LoadedPageCount();
+            d.failedDecodePages = tab.reader->FailedPageCount();
+            d.currentPage = tab.reader->CurrentPageIndex() + 1;
+        }
+    } else if (const ReaderView* rv = ActiveReader(); rv && rv->IsOpen()) {
+        d.mangaTitle = rv->SeriesName();
+        d.chapterTitle = rv->ChapterName();
+        d.mirrorName = ToUtf8(rv->SourceMirror());
+        d.totalPages = rv->TotalPageCount();
+        d.loadedPages = rv->LoadedPageCount();
+        d.failedDecodePages = rv->FailedPageCount();
+        d.currentPage = rv->CurrentPageIndex() + 1;
+    }
+    return d;
+}
+
+void MainWindow::OpenIssueReportModal() {
+    m_drawerOpen = false;
+    m_drawerT = 0.0f;
+    m_issueNoteInput.Clear();
+    m_issueNoteInput.focused = true;
+    m_issueTokenOpen = false;
+    m_issueTokenInput.SetText(m_set.githubToken);
+    m_issueTokenInput.focused = false;
+    m_issueSubmitLocalPending = false;
+
+    const diag::IssueReportData snap = BuildCurrentIssueReportData();
+    if (snap.tabFailed || snap.totalPages == 0 || snap.loadedPages == 0) {
+        m_issueCategoryIdx = 0; // Sayfalar Yuklenmiyor
+    } else if (snap.loadedPages < snap.totalPages || snap.failedDecodePages > 0) {
+        m_issueCategoryIdx = 1; // Eksik Sayfa Var
+    } else {
+        m_issueCategoryIdx = 1;
+    }
+
+    m_issueModalOpen = true;
+    m_issueModalWasOpen = false;
+    m_issueModalNeedsStamp = true;
+    m_issueModalOpenX = m_in.mx;
+    m_issueModalOpenY = m_in.my;
+    m_dirty = true;
+}
+
+void MainWindow::SubmitCurrentIssueReport(bool sendGithub) {
+    const diag::IssueReportData data = BuildCurrentIssueReportData();
+    std::string reportId;
+    std::wstring logPath;
+    const bool localOk = diag::IssueReporter::Instance().SaveToLocalLog(data, &reportId, &logPath);
+
+    m_issueModalOpen = false;
+    m_issueNoteInput.focused = false;
+    m_issueTokenInput.focused = false;
+    m_dirty = true;
+
+    if (!sendGithub) {
+        if (localOk) {
+            ToastFor(i18n::Literal(L"✅ Hata raporu tekil yerel loga kaydedildi (logs/manga_error_reports.log)"), 4.2f);
+        } else {
+            ToastFor(i18n::Literal(L"⚠️ Yerel hata log dosyasına yazılamadı."), 4.0f);
+        }
+        return;
+    }
+
+    // Token kontrolu (Settings veya ortam degiskeni)
+    wchar_t envBuf[16]{};
+    const bool hasEnvToken = GetEnvironmentVariableW(L"GHOSTMANGA_GITHUB_TOKEN", envBuf, (DWORD)std::size(envBuf)) > 0 ||
+                             GetEnvironmentVariableW(L"GITHUB_TOKEN", envBuf, (DWORD)std::size(envBuf)) > 0 ||
+                             GetEnvironmentVariableW(L"GH_TOKEN", envBuf, (DWORD)std::size(envBuf)) > 0;
+    const bool hasToken = !m_set.githubToken.empty() || hasEnvToken;
+
+    if (!hasToken) {
+        const auto ghRes = diag::IssueReporter::Instance().SubmitToGithub(data, reportId, m_set.githubRepo, L"");
+        CopyUtf8ToWindowClipboard(m_hwnd, ghRes.markdownBody);
+        if (!ghRes.prefillUrl.empty()) {
+            OpenUrl(FromUtf8(ghRes.prefillUrl));
+        }
+        ToastFor(i18n::Literal(L"✅ Yerel loga kaydedildi, rapor panoya kopyalandı ve GitHub Issue sayfası açıldı!"), 5.0f);
+        return;
+    }
+
+    if (m_issueSendingGithub.exchange(true)) {
+        Toast(i18n::Literal(L"⏳ Önceki GitHub bildirimi halen gönderiliyor..."));
+        return;
+    }
+
+    ToastFor(i18n::Literal(L"⏳ Yerel loga kaydedildi, GitHub Issue gönderiliyor..."), 3.5f);
+    const std::wstring repoSlug = m_set.githubRepo;
+    const std::wstring tokenCopy = m_set.githubToken;
+    m_ownedWorkers.emplace_back([this, data, reportId, repoSlug, tokenCopy]() {
+        const auto ghRes = diag::IssueReporter::Instance().SubmitToGithub(data, reportId, repoSlug, tokenCopy);
+        m_issueSendingGithub.store(false);
+        if (m_quitting) return;
+        RunOnUIThread([this, ghRes]() {
+            if (ghRes.apiCreated) {
+                std::wstring msg = i18n::Literal(L"✅ Yerel loga yazıldı ve GitHub Issue açıldı");
+                if (ghRes.issueNumber > 0) msg += L" (#" + std::to_wstring(ghRes.issueNumber) + L")!";
+                else msg += L"!";
+                ToastFor(msg, 5.0f);
+            } else {
+                CopyUtf8ToWindowClipboard(m_hwnd, ghRes.markdownBody);
+                if (!ghRes.prefillUrl.empty()) {
+                    OpenUrl(FromUtf8(ghRes.prefillUrl));
+                }
+                ToastFor(i18n::Literal(L"⚠️ GitHub API yanıt vermedi; rapor panoya kopyalandı ve GitHub sayfası açıldı."), 5.0f);
+            }
+            m_dirty = true;
+        });
+    });
+}
 
 void MainWindow::PurgeCache() {
     const std::wstring cache = paths::CacheDir();
@@ -1427,6 +1621,9 @@ void MainWindow::OpenOnlineManga(const std::string& mirrorName, const std::strin
             } else {
                 if (cancelToken && cancelToken->load()) return;
                 log::Write(L"[OnlineManga] Doğrudan indirme başarısız (Cloudflare?), WebView2 Crawler devrede: %s", FromUtf8(safeChapterUrl).c_str());
+                diag::IssueReporter::Instance().RecordEngineEvent(
+                    "OnlineManga.FallbackToCrawler", safeChapterUrl,
+                    "Dogrudan ChapterLoader basarisiz oldu, WebView2 Crawler devreye alindi (Mirror=" + mirrorName + ")");
                 m_browserView.CrawlChapterImages(tabIdx, safeChapterUrl, title, L"", [this, tabIdx, title](const BrowserView::ImageCrawlResult& cRes) {
                     if (cRes.success) {
                         RunOnUIThread([this, tabIdx, cRes, title]() {
@@ -1592,6 +1789,9 @@ void MainWindow::OpenOnlineManga(const std::string& mirrorName, const std::strin
         auto rawChapters = engine::MirrorEngine::Instance().GetChapters(mirrorName, safeMangaUrl, catalogueLanguage);
         if (rawChapters.empty()) {
             log::Write(L"[OnlineManga] MirrorEngine boş döndü, WebView2 Crawler devreye giriyor: %s", FromUtf8(safeMangaUrl).c_str());
+            diag::IssueReporter::Instance().RecordEngineEvent(
+                "OnlineManga.GetChaptersEmpty", safeMangaUrl,
+                "MirrorEngine::GetChapters bos liste dondurdu, WebView2 bolum tarayicisi deneniyor (Mirror=" + mirrorName + ")");
             m_browserView.CrawlMangaChapters(safeMangaUrl, [this, tabIdx, key, proceedWithChapters](const BrowserView::ChapterCrawlResult& cRes) {
                 std::vector<OnlineChapter> converted;
                 if (cRes.success && !cRes.chapters.empty()) {
@@ -2543,8 +2743,14 @@ bool MainWindow::Render(double now) {
     const float chrome = (m_view == View::Reader && ActiveReader()->IsOpen()) ? ActiveReader()->ChromeAlpha() : 1.0f;
     const float titleAlpha = m_fullscreen ? (m_drawerT > 0.0f ? 1.0f : chrome) : 1.0f;
 
-    if (m_drawerT > 0.0f || m_challengeModalOpen) m_ui.Occlude(content);
-    if ((m_fullscreen && titleAlpha > 0.05f) || m_challengeModalOpen) m_ui.Occlude(m_rcTitle);
+    m_issueModalWasOpen = m_issueModalOpen;
+    if (m_issueModalOpen && m_issueModalNeedsStamp) {
+        m_issueModalOpenedAt = now;
+        m_issueModalNeedsStamp = false;
+    }
+
+    if (m_drawerT > 0.0f || m_challengeModalOpen || m_issueModalOpen) m_ui.Occlude(content);
+    if ((m_fullscreen && titleAlpha > 0.05f) || m_challengeModalOpen || m_issueModalOpen) m_ui.Occlude(m_rcTitle);
 
     m_library.SetCategoryFilter(m_catState[0], m_catState[1], m_catState[2]);
     switch (m_view) {
@@ -2582,6 +2788,10 @@ bool MainWindow::Render(double now) {
         DrawChallengeModal(content, now);
     } else if (m_view != View::Browser) {
         m_browserView.Show(false);
+    }
+    if (m_issueModalOpen) {
+        m_ui.ClearOcclusion();
+        DrawIssueReportModal(content, now);
     }
     DrawToast();
     DrawTooltip(now);
@@ -2919,6 +3129,7 @@ void MainWindow::DrawDrawer(const D2D1_RECT_F& content, double now) {
                 m_library.SetTab(0);
                 SetView(View::Library);
                 m_drawerOpen = false;
+                m_drawerT = 0.0f;
                 m_dirty = true;
             }
             if (active) m_r.FillRound(row, Dp(8), theme::Elevated, 1.0f);
@@ -2938,8 +3149,9 @@ void MainWindow::DrawDrawer(const D2D1_RECT_F& content, double now) {
         const uint32_t id = Id("drawer.addcat");
         if (m_ui.Button(id, row)) {
             m_drawerOpen = false;
+            m_drawerT = 0.0f;
             SetView(View::Library);
-            m_library.OpenCreateSubListModal();
+            m_library.OpenCreateSubListModal(m_ui.In().mx, m_ui.In().my);
             m_dirty = true;
         }
         if (m_ui.Hot(id)) m_r.FillRound(row, Dp(8), theme::White, 0.06f);
@@ -2964,8 +3176,8 @@ void MainWindow::DrawReaderTabLoading(const D2D1_RECT_F& area, const AppTab& tab
     const float s = m_r.Scale();
     m_r.Fill(area, theme::Ground, 1.0f);
 
-    const float cardW = std::min(520.0f * s, RcW(area) - 40.0f * s);
-    const float cardH = 260.0f * s;
+    const float cardW = std::min(560.0f * s, RcW(area) - 40.0f * s);
+    const float cardH = 304.0f * s;
     const D2D1_RECT_F card = RcWH((RcW(area) - cardW) * 0.5f, (RcH(area) - cardH) * 0.5f, cardW, cardH);
 
     m_r.FillRound(card, 16.0f * s, theme::Elevated, 1.0f);
@@ -3060,6 +3272,13 @@ void MainWindow::DrawReaderTabLoading(const D2D1_RECT_F& area, const AppTab& tab
         if (w::TextButton(m_r, m_ui, Id("tab.load.close"), closeRc, i18n::Literal(L"✕ Kapat"), false)) {
             CloseTab(m_activeTab);
         }
+
+        const float repBtnW = 210.0f * s;
+        const D2D1_RECT_F repRc = RcWH(card.left + (cardW - repBtnW) * 0.5f, y + btnH + 8.0f * s, repBtnW, 30.0f * s);
+        if (w::TextButton(m_r, m_ui, Id("tab.load.report.fail"), repRc, i18n::Literal(L"🚩 Hata Bildir (Log / GitHub)"), false)) {
+            OpenIssueReportModal();
+        }
+        m_ui.Tip(Id("tab.load.report.fail"), i18n::Literal(L"Manga adresi, bölüm, zaman ve REST yanıt özetiyle tekil loga veya GitHub'a bildir"), repRc);
     } else {
         // Yukleniyor Durumu
         std::wstring stMsg = tab.statusMessage.empty() ? i18n::Literal(L"⚡ Bölüm taranıyor ve sayfalar hazırlanıyor...") : tab.statusMessage;
@@ -3131,6 +3350,235 @@ void MainWindow::DrawReaderTabLoading(const D2D1_RECT_F& area, const AppTab& tab
         if (w::TextButton(m_r, m_ui, Id("tab.load.cancel"), closeRc, i18n::Literal(L"✕ Kapat"), false)) {
             CloseTab(m_activeTab);
         }
+
+        const float repBtnW = 210.0f * s;
+        const D2D1_RECT_F repRc = RcWH(card.left + (cardW - repBtnW) * 0.5f, y + btnH + 8.0f * s, repBtnW, 28.0f * s);
+        if (w::TextButton(m_r, m_ui, Id("tab.load.report.wait"), repRc, i18n::Literal(L"🚩 Hata Bildir (Log / GitHub)"), false)) {
+            OpenIssueReportModal();
+        }
+        m_ui.Tip(Id("tab.load.report.wait"), i18n::Literal(L"Sayfalar takıldıysa veya yüklenmiyorsa REST yanıt özetiyle hata raporu oluştur"), repRc);
+    }
+}
+
+void MainWindow::DrawIssueReportModal(const D2D1_RECT_F& area, double now) {
+    const float s = m_r.Scale();
+    m_r.Fill(area, theme::Black, 0.72f);
+
+    const float cardW = std::min(660.0f * s, RcW(area) - 32.0f * s);
+    const float cardH = std::min((m_issueTokenOpen ? 500.0f : 444.0f) * s, RcH(area) - 24.0f * s);
+    const D2D1_RECT_F card = RcWH(area.left + (RcW(area) - cardW) * 0.5f,
+                                  area.top + (RcH(area) - cardH) * 0.5f, cardW, cardH);
+
+    // Guvenli arka plan (backdrop) kapatma: ayni kare acilis veya cift tiklama korumali
+    if (m_issueModalWasOpen) {
+        const bool nearOpenClick = (m_issueModalOpenedAt > 0.0 && (now - m_issueModalOpenedAt) < 0.45 &&
+                                    m_issueModalOpenX >= 0.0f &&
+                                    std::hypot(m_ui.In().mx - m_issueModalOpenX, m_ui.In().my - m_issueModalOpenY) <= 36.0f * s);
+        if (!nearOpenClick) {
+            const size_t occBefore = m_ui.OcclusionCount();
+            m_ui.Occlude(card);
+            const bool bdClicked = m_ui.Button(Id("issue.modal.backdrop"), area);
+            m_ui.RestoreOcclusion(occBefore);
+            if (bdClicked) {
+                m_issueModalOpen = false;
+                m_issueNoteInput.focused = false;
+                m_issueTokenInput.focused = false;
+                m_dirty = true;
+                return;
+            }
+        }
+    }
+
+    m_r.FillRound(card, 16.0f * s, theme::Elevated, 1.0f);
+    m_r.StrokeRound(card, 16.0f * s, theme::Accent, 1.5f * s, 0.85f);
+
+    const float pad = 20.0f * s;
+    float y = card.top + 16.0f * s;
+
+    const D2D1_RECT_F closeRc = RcWH(card.right - pad - 26.0f * s, y, 26.0f * s, 26.0f * s);
+    if (w::IconButton(m_r, m_ui, Id("issue.modal.close"), closeRc, Icon::Close, 15.0f * s, i18n::Literal(L"Kapat (Esc)"))) {
+        m_issueModalOpen = false;
+        m_issueNoteInput.focused = false;
+        m_issueTokenInput.focused = false;
+        m_dirty = true;
+        return;
+    }
+
+    const float tokenToggleW = 166.0f * s;
+    const D2D1_RECT_F tokenToggleRc = RcWH(closeRc.left - 8.0f * s - tokenToggleW, y, tokenToggleW, 26.0f * s);
+    const std::wstring tokenBtnLbl = !m_set.githubToken.empty()
+        ? i18n::Literal(L"🔑 GitHub API: ✓ Hazır")
+        : i18n::Literal(L"🔑 GitHub Token (Ops.)");
+    if (w::TextButton(m_r, m_ui, Id("issue.token.toggle"), tokenToggleRc, tokenBtnLbl, m_issueTokenOpen)) {
+        m_issueTokenOpen = !m_issueTokenOpen;
+        if (m_issueTokenOpen) {
+            m_issueTokenInput.SetText(m_set.githubToken);
+            m_issueTokenInput.focused = true;
+            m_issueNoteInput.focused = false;
+        } else {
+            m_issueTokenInput.focused = false;
+            m_issueNoteInput.focused = true;
+        }
+        m_dirty = true;
+    }
+    m_ui.Tip(Id("issue.token.toggle"), i18n::Literal(L"Token girilirse GitHub'a doğrudan arka planda REST API ile Issue açılır; girilmezse önceden doldurulmuş GitHub sayfası açılır"), tokenToggleRc);
+
+    m_r.Text(i18n::Literal(L"🚩 Manga Okuyucu Hata Bildirimi"),
+             Rc(card.left + pad, y, tokenToggleRc.left - 8.0f * s, y + 26.0f * s),
+             theme::Text, 17.0f * s, Renderer::Align::Left, Renderer::Weight::Bold);
+    y += 28.0f * s;
+
+    m_r.Text(i18n::Literal(L"Manga, bölüm, adres, zaman ve temizlenmiş REST/HTTP yanıt özetleri (resim/dosya verileri hariç) otomatik eklenir."),
+             Rc(card.left + pad, y, card.right - pad, y + 18.0f * s), theme::TextMuted, 11.5f * s);
+    y += 24.0f * s;
+
+    // 1. Otomatik Toplanan Manga / Bolum / Sayfa Ozeti Kutusu
+    const diag::IssueReportData snap = BuildCurrentIssueReportData();
+    const D2D1_RECT_F infoBox = RcWH(card.left + pad, y, cardW - pad * 2.0f, 94.0f * s);
+    m_r.FillRound(infoBox, 10.0f * s, theme::Panel, 1.0f);
+    m_r.StrokeRound(infoBox, 10.0f * s, theme::Border, 1.0f * s, 0.55f);
+
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    wchar_t timeBuf[48];
+    swprintf_s(timeBuf, L"%04u-%02u-%02u %02u:%02u:%02u", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+
+    const std::wstring line1 = L"📚 " + (snap.mangaTitle.empty() ? std::wstring(L"(Manga)") : snap.mangaTitle) +
+                               L"   ·   🌐 " + (snap.mirrorName.empty() ? std::wstring(L"Yerel/Bilinmiyor") : FromUtf8(snap.mirrorName));
+    const int missingP = std::max(0, snap.totalPages - snap.loadedPages);
+    wchar_t pageStat[128];
+    swprintf_s(pageStat, i18n::Literal(L"📄 Sayfa: %d/%d yüklendi (Eksik: %d, Bozuk: %d)"),
+               snap.loadedPages, snap.totalPages, missingP, snap.failedDecodePages);
+    const std::wstring line2 = L"📑 " + (snap.chapterTitle.empty() ? std::wstring(L"-") : snap.chapterTitle) +
+                               L"   ·   " + pageStat + L"   ·   🕒 " + timeBuf;
+    const std::string dispUrl = !snap.chapterUrl.empty() ? snap.chapterUrl : snap.mangaUrl;
+    const std::wstring line3 = L"🔗 " + (dispUrl.empty() ? std::wstring(L"-") : FromUtf8(dispUrl));
+    const auto traces = diag::IssueReporter::Instance().GetRecentTraces();
+    wchar_t line4[160];
+    swprintf_s(line4, i18n::Literal(L"📡 Tanı Kaydı: %zu son HTTP/REST & motor olayı hazır (ikili resim/dosya baytları hariç tutulur)"), traces.size());
+
+    const float ix = infoBox.left + 12.0f * s;
+    const float ir = infoBox.right - 12.0f * s;
+    m_r.Text(line1, Rc(ix, infoBox.top + 7.0f * s, ir, infoBox.top + 26.0f * s), theme::Text, 12.5f * s, Renderer::Align::Left, Renderer::Weight::Semibold);
+    m_r.Text(line2, Rc(ix, infoBox.top + 28.0f * s, ir, infoBox.top + 47.0f * s), theme::Accent, 11.5f * s, Renderer::Align::Left, Renderer::Weight::Semibold);
+    m_r.Text(line3, Rc(ix, infoBox.top + 49.0f * s, ir, infoBox.top + 67.0f * s), theme::TextMuted, 11.0f * s);
+    m_r.Text(line4, Rc(ix, infoBox.top + 69.0f * s, ir, infoBox.top + 88.0f * s), theme::TextDim, 10.8f * s);
+    y = infoBox.bottom + 14.0f * s;
+
+    // 2. Hizli Hata Turu Etiketleri
+    m_r.Text(i18n::Literal(L"Hata Türü:"), Rc(card.left + pad, y, card.right - pad, y + 18.0f * s),
+             theme::TextDim, 11.5f * s, Renderer::Align::Left, Renderer::Weight::Semibold);
+    y += 20.0f * s;
+
+    static const wchar_t* kCatLabels[4] = {
+        L"Sayfalar Yüklenmiyor",
+        L"Eksik Sayfa Var",
+        L"Bozuk / Yanlış Bölüm",
+        L"Koruma / Cloudflare"
+    };
+    const float chipGap = 6.0f * s;
+    const float chipW = (cardW - pad * 2.0f - chipGap * 3.0f) / 4.0f;
+    const float chipH = 30.0f * s;
+    for (int ci = 0; ci < 4; ++ci) {
+        const D2D1_RECT_F cRc = RcWH(card.left + pad + (float)ci * (chipW + chipGap), y, chipW, chipH);
+        if (w::TextButton(m_r, m_ui, Id("issue.cat", (uint32_t)ci), cRc, i18n::Literal(kCatLabels[ci]), m_issueCategoryIdx == ci)) {
+            m_issueCategoryIdx = ci;
+            m_dirty = true;
+        }
+    }
+    y += chipH + 14.0f * s;
+
+    // 3. Kullanici Aciklama / Mesaj Girisi
+    m_r.Text(i18n::Literal(L"Açıklama / Mesajınız (İsteğe Bağlı):"),
+             Rc(card.left + pad, y, card.right - pad, y + 18.0f * s),
+             theme::TextDim, 11.5f * s, Renderer::Align::Left, Renderer::Weight::Semibold);
+    y += 20.0f * s;
+
+    const D2D1_RECT_F noteRc = RcWH(card.left + pad, y, cardW - pad * 2.0f, 38.0f * s);
+    const bool tokenWasFocused = m_issueTokenOpen && m_issueTokenInput.focused;
+    m_issueNoteInput.Draw(m_r, m_ui, Id("issue.note.input"), noteRc,
+                          i18n::Literal(L"Hatanın ne olduğunu yazın (örn: ilk 3 sayfa yüklendi ama geri kalanlar yok)..."), false, now);
+    y += 38.0f * s + 12.0f * s;
+
+    // 4. Opsiyonel GitHub Token Satiri
+    if (m_issueTokenOpen) {
+        const float saveTokW = 92.0f * s;
+        const float clrTokW = 74.0f * s;
+        const D2D1_RECT_F clrTokRc = RcWH(card.right - pad - clrTokW, y, clrTokW, 34.0f * s);
+        const D2D1_RECT_F saveTokRc = RcWH(clrTokRc.left - 6.0f * s - saveTokW, y, saveTokW, 34.0f * s);
+        const D2D1_RECT_F tokInputRc = Rc(card.left + pad, y, saveTokRc.left - 8.0f * s, y + 34.0f * s);
+        m_issueTokenInput.Draw(m_r, m_ui, Id("issue.token.input"), tokInputRc,
+                               i18n::Literal(L"GitHub Personal Access Token (ghp_... veya github_pat_...)"), false, now);
+        if (w::TextButton(m_r, m_ui, Id("issue.token.save"), saveTokRc, i18n::Literal(L"Kaydet"), true)) {
+            m_set.githubToken = m_issueTokenInput.text;
+            SaveSettings();
+            m_issueTokenOpen = false;
+            m_issueTokenInput.focused = false;
+            m_issueNoteInput.focused = true;
+            Toast(m_set.githubToken.empty()
+                ? i18n::Literal(L"GitHub token temizlendi.")
+                : i18n::Literal(L"✅ GitHub API token ayarlara kaydedildi."));
+        }
+        if (w::TextButton(m_r, m_ui, Id("issue.token.clear"), clrTokRc, i18n::Literal(L"Temizle"), false)) {
+            m_issueTokenInput.Clear();
+            m_set.githubToken.clear();
+            SaveSettings();
+            m_issueTokenInput.focused = true;
+            Toast(i18n::Literal(L"GitHub token temizlendi."));
+        }
+        y += 34.0f * s + 12.0f * s;
+    }
+
+    // Kart ici bosluk tiklamalarinda odak kaybolup okuyucu kisayollarini tetiklemesin
+    if (!m_issueNoteInput.focused && !(m_issueTokenOpen && m_issueTokenInput.focused)) {
+        if (tokenWasFocused && m_issueTokenOpen) m_issueTokenInput.focused = true;
+        else m_issueNoteInput.focused = true;
+    }
+
+    // 5. Alt Eylem Dugmeleri: [📂 Logu Aç] [İptal] [💾 Yerel Loga Kaydet] [🚀 Loga Kaydet & GitHub'a Gönder]
+    const float btnH = 36.0f * s;
+    const float by = card.bottom - 18.0f * s - btnH;
+    const float openLogW = 116.0f * s;
+    const float cancelW = 78.0f * s;
+    const float localW = 166.0f * s;
+    const float ghW = 224.0f * s;
+
+    const D2D1_RECT_F openLogRc = RcWH(card.left + pad, by, openLogW, btnH);
+    const D2D1_RECT_F ghRc = RcWH(card.right - pad - ghW, by, ghW, btnH);
+    const D2D1_RECT_F localRc = RcWH(ghRc.left - 8.0f * s - localW, by, localW, btnH);
+    const D2D1_RECT_F cancelRc = RcWH(localRc.left - 8.0f * s - cancelW, by, cancelW, btnH);
+
+    if (w::TextButton(m_r, m_ui, Id("issue.openlog"), openLogRc, i18n::Literal(L"📂 Logu Aç"), false)) {
+        OpenErrorReportLog();
+    }
+    m_ui.Tip(Id("issue.openlog"), i18n::Literal(L"Tekil yerel hata raporları dosyasını aç (logs/manga_error_reports.log)"), openLogRc);
+
+    if (w::TextButton(m_r, m_ui, Id("issue.cancel"), cancelRc, i18n::Literal(L"İptal"), false)) {
+        m_issueModalOpen = false;
+        m_issueNoteInput.focused = false;
+        m_issueTokenInput.focused = false;
+        m_dirty = true;
+        return;
+    }
+
+    const bool saveLocalClicked = w::TextButton(m_r, m_ui, Id("issue.savelocal"), localRc, i18n::Literal(L"💾 Yerel Loga Kaydet"), false);
+    m_ui.Tip(Id("issue.savelocal"), i18n::Literal(L"Yalnızca tekil yerel hata dosyasına (manga_error_reports.log) kaydet"), localRc);
+
+    const bool sending = m_issueSendingGithub.load();
+    const std::wstring ghBtnLbl = sending
+        ? i18n::Literal(L"⏳ GitHub'a Gönderiliyor...")
+        : i18n::Literal(L"🚀 Loga Kaydet & GitHub'a Gönder");
+    const bool sendGhClicked = w::TextButton(m_r, m_ui, Id("issue.sendgithub"), ghRc, ghBtnLbl, true, !sending);
+    m_ui.Tip(Id("issue.sendgithub"), i18n::Literal(L"Hem yerel log dosyasına yazar hem de geataa/GhostManga deposuna GitHub Issue olarak iletir"), ghRc);
+
+    if (saveLocalClicked || m_issueSubmitLocalPending) {
+        m_issueSubmitLocalPending = false;
+        SubmitCurrentIssueReport(false);
+        return;
+    }
+    if (sendGhClicked) {
+        SubmitCurrentIssueReport(true);
+        return;
     }
 }
 
@@ -3242,6 +3690,45 @@ bool MainWindow::OnKey(WPARAM vk, bool repeat) {
             Invalidate();
             return true;
         }
+    }
+
+    if (m_issueModalOpen) {
+        if (vk == VK_ESCAPE) {
+            if (!repeat) Back();
+            return true;
+        }
+        if (vk == VK_TAB && m_issueTokenOpen) {
+            if (!repeat) {
+                const bool toToken = !m_issueTokenInput.focused;
+                m_issueTokenInput.focused = toToken;
+                m_issueNoteInput.focused = !toToken;
+                m_dirty = true;
+            }
+            return true;
+        }
+        if (vk == VK_RETURN) {
+            if (!repeat) {
+                if (m_issueTokenOpen && m_issueTokenInput.focused) {
+                    m_set.githubToken = m_issueTokenInput.text;
+                    SaveSettings();
+                    m_issueTokenOpen = false;
+                    m_issueTokenInput.focused = false;
+                    m_issueNoteInput.focused = true;
+                    Toast(m_set.githubToken.empty()
+                        ? i18n::Literal(L"GitHub token temizlendi.")
+                        : i18n::Literal(L"✅ GitHub API token ayarlara kaydedildi."));
+                } else {
+                    m_issueSubmitLocalPending = true;
+                }
+                m_dirty = true;
+            }
+            return true;
+        }
+        w::TextInput& activeEditor = (m_issueTokenOpen && m_issueTokenInput.focused) ? m_issueTokenInput : m_issueNoteInput;
+        activeEditor.focused = true;
+        activeEditor.OnKey((UINT)vk, ctrl, shift);
+        m_dirty = true;
+        return true;
     }
 
     // Focused editors receive text commands before app/reader letter shortcuts.
@@ -3812,6 +4299,14 @@ LRESULT MainWindow::WndProc(UINT msg, WPARAM wp, LPARAM lp) {
         break;
 
     case WM_CHAR:
+        if (m_issueModalOpen) {
+            w::TextInput& activeEditor = (m_issueTokenOpen && m_issueTokenInput.focused) ? m_issueTokenInput : m_issueNoteInput;
+            activeEditor.focused = true;
+            if (activeEditor.OnChar((wchar_t)wp)) {
+                m_dirty = true;
+            }
+            return 0;
+        }
         if (m_view == View::Reader && ActiveReader() && ActiveReader()->IsOpen() && !m_drawerOpen) {
             if (ActiveReader()->OnChar((wchar_t)wp)) {
                 m_dirty = true;

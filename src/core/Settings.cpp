@@ -126,6 +126,9 @@ bool Settings::Load(const std::wstring& path) {
     const int hidden=std::clamp(AsInt(get(L"siteler.gizli_sayisi"),0),0,4096);
     for(int i=0;i<languages;++i){const auto value=get((L"siteler.dil"+std::to_wstring(i)).c_str());if(!value.empty())siteLanguages.push_back(value);}
     for(int i=0;i<hidden;++i){const auto value=get((L"siteler.gizli"+std::to_wstring(i)).c_str());if(!value.empty())hiddenSites.push_back(value);}
+    const std::wstring ghRepo = get(L"hata_bildirimi.github_repo");
+    if (!ghRepo.empty()) githubRepo = ghRepo;
+    githubToken = get(L"hata_bildirimi.github_token");
     return true;
 }
 
@@ -189,6 +192,9 @@ bool Settings::Save() const {
     sec(L"siteler");puti(L"dil_sayisi",(int)siteLanguages.size());puti(L"gizli_sayisi",(int)hiddenSites.size());
     for(size_t i=0;i<siteLanguages.size();++i)put((L"dil"+std::to_wstring(i)).c_str(),siteLanguages[i]);
     for(size_t i=0;i<hiddenSites.size();++i)put((L"gizli"+std::to_wstring(i)).c_str(),hiddenSites[i]);
+    sec(L"hata_bildirimi");
+    put(L"github_repo", githubRepo.empty() ? L"geataa/GhostManga" : githubRepo);
+    if (!githubToken.empty()) put(L"github_token", githubToken);
     return fileio::WriteAtomic(filePath, ToUtf8(s));
 }
 

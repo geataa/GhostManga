@@ -4,6 +4,7 @@
 // gizle, kapat (GhostView davranisi); solda menu dugmesi ve cekmece.
 // Gizle her zaman tepsiye iner; Kapat ayara bagli (FR-BG-001, FR-UI-002).
 //
+#include "core/IssueReporter.h"
 #include "core/Settings.h"
 #include "engine/Library.h"
 #include "ui/BrowserView.h"
@@ -70,6 +71,8 @@ public:
     void ExportBackupDialog() override;        // ertelenir
     void OpenDataFolder() override;            // ertelenir
     void OpenDownloadsFolder() override;       // ertelenir
+    void OpenErrorReportLog() override;        // ertelenir
+    void OpenIssueReportModal() override;
     void PurgeCache() override;
     void CheckUpdatesNow() override;
     void OpenSitesCatalog() override;
@@ -118,7 +121,7 @@ private:
     enum class View { Library, Reader, Settings, Browser };
 
     // Cizim sirasinda istenen ama cizim disinda calismasi gereken eylemler.
-    enum class Cmd : WPARAM { OpenFolder = 1, OpenArchive, ImportAmr, ExportBackup, OpenDataFolder, OpenDownloadsFolder, OpenUrl, ToggleFullscreen, Minimize, Maximize, HideToTray };
+    enum class Cmd : WPARAM { OpenFolder = 1, OpenArchive, ImportAmr, ExportBackup, OpenDataFolder, OpenDownloadsFolder, OpenErrorReportLog, OpenUrl, ToggleFullscreen, Minimize, Maximize, HideToTray };
     void Post(Cmd c);
     void RunCommand(Cmd c);
     void RunFolderDialog();
@@ -139,6 +142,9 @@ private:
     void DrawDrawer(const D2D1_RECT_F& content, double now);
     void DrawReaderTabLoading(const D2D1_RECT_F& area, const AppTab& tab, double now);
     void DrawChallengeModal(const D2D1_RECT_F& content, double now);
+    void DrawIssueReportModal(const D2D1_RECT_F& content, double now);
+    diag::IssueReportData BuildCurrentIssueReportData() const;
+    void SubmitCurrentIssueReport(bool sendGithub);
     void DrawToast();
     void DrawTooltip(double now);
     void ComputeTitleRects();
@@ -257,6 +263,20 @@ private:
     std::string m_challengeMode;
     std::string m_pendingVerifySeriesKey;
     D2D1_RECT_F m_challengeCardRc{};
+
+    // Manga Reader Hata Bildirim Modali (Tekil Yerel Log + GitHub Issue)
+    bool m_issueModalOpen = false;
+    bool m_issueModalWasOpen = false;
+    bool m_issueModalNeedsStamp = false;
+    double m_issueModalOpenedAt = 0.0;
+    float m_issueModalOpenX = -1.0f;
+    float m_issueModalOpenY = -1.0f;
+    int m_issueCategoryIdx = 0;
+    w::TextInput m_issueNoteInput;
+    bool m_issueTokenOpen = false;
+    w::TextInput m_issueTokenInput;
+    bool m_issueSubmitLocalPending = false;
+    std::atomic<bool> m_issueSendingGithub{false};
 
     void EnsureSchedulerStarted();
 };

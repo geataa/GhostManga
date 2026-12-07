@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/geataa/GhostManga/releases/tag/v1.0.1"><img src="https://img.shields.io/badge/Release-v1.0.1-success?style=for-the-badge&logo=github" alt="Release v1.0.1"></a>
-  <a href="https://github.com/geataa/GhostManga/releases/download/v1.0.1/GhostManga.exe"><img src="https://img.shields.io/badge/Download-GhostManga.exe%20(v1.0.1)-0078D6?style=for-the-badge&logo=windows" alt="Download GhostManga.exe"></a>
+  <a href="https://github.com/geataa/GhostManga/releases/tag/v1.0.2"><img src="https://img.shields.io/badge/Release-v1.0.2-success?style=for-the-badge&logo=github" alt="Release v1.0.2"></a>
+  <a href="https://github.com/geataa/GhostManga/releases/download/v1.0.2/GhostManga.exe"><img src="https://img.shields.io/badge/Download-GhostManga.exe%20(v1.0.2)-0078D6?style=for-the-badge&logo=windows" alt="Download GhostManga.exe"></a>
 </p>
 
 <p align="center">
@@ -20,16 +20,16 @@
   <img src="https://img.shields.io/badge/Portable-Single%20EXE%20%7C%20Zero%20Registry-success" alt="Portable Single EXE">
 </p>
 
-**GhostManga** is the native Windows desktop counterpart to **All Mangas Reader (AMR)** — written from scratch in pure **C++20** with hardware-accelerated **Direct3D 11 / Direct2D / DirectComposition** rendering. Shipped as a **single ~4.7 MB portable executable (`GhostManga.exe`)** with zero external DLLs, it imports your entire AMR reading list in one click, organizes your library into **unlimited custom sub-lists**, tracks chapters in the background across **236 embedded manga sources**, reads online or offline (`.cbz` / `.zip` / folders), and bypasses anti-bot challenges seamlessly while blocking intrusive ad popups.
+**GhostManga** is the native Windows desktop counterpart to **All Mangas Reader (AMR)** — written from scratch in pure **C++20** with hardware-accelerated **Direct3D 11 / Direct2D / DirectComposition** rendering. Shipped as a **single ~4.9 MB portable executable (`GhostManga.exe`)** with zero external DLLs, it imports your entire AMR reading list in one click, organizes your library into **unlimited custom sub-lists**, tracks chapters in the background across **236 embedded manga sources**, reads online or offline (`.cbz` / `.zip` / folders), includes a **one-click diagnostic issue reporter**, and bypasses anti-bot challenges seamlessly while blocking intrusive ad popups.
 
 ---
 
-## 📥 Download v1.0.1 (Ready-to-Run Portable `.exe`)
+## 📥 Download v1.0.2 (Ready-to-Run Portable `.exe`)
 
 No installer, no external DLLs, no runtime bloat. Download `GhostManga.exe`, place it anywhere, and run:
 
-- 👉 **[Download `GhostManga.exe` (v1.0.1 Standalone Portable Executable)](https://github.com/geataa/GhostManga/releases/download/v1.0.1/GhostManga.exe)**
-- 📦 **[View v1.0.1 Release Page & Release Notes](https://github.com/geataa/GhostManga/releases/tag/v1.0.1)**
+- 👉 **[Download `GhostManga.exe` (v1.0.2 Standalone Portable Executable)](https://github.com/geataa/GhostManga/releases/download/v1.0.2/GhostManga.exe)**
+- 📦 **[View v1.0.2 Release Page & Release Notes](https://github.com/geataa/GhostManga/releases/tag/v1.0.2)**
 
 All user data, custom sub-lists, reading progress, caches, and logs are stored cleanly inside the `portable_data/` folder next to `GhostManga.exe`.
 
@@ -85,6 +85,11 @@ All user data, custom sub-lists, reading progress, caches, and logs are stored c
 ### 7. 🌐 15 Built-in Interface Languages
 Instant runtime switching (`L` shortcut or **Settings → Appearance**) across **15 embedded languages**:
 `English` · `German` · `French` · `Spanish` · `Italian` · `Portuguese` · `Russian` · `Polish` · `Dutch` · `Japanese` · `Korean` · `Simplified Chinese` · `Indonesian` · `Azerbaijani` · `Turkish`
+
+### 8. 🚩 One-Click Reader Issue Reporter & Sanitized REST Diagnostics
+- **Instant In-Reader Reporting**: Click **`🚩 Report Issue`** in the Reader Side Menu, floating HUD, or Chapter Loading/Error card whenever pages fail to load or arrive incomplete.
+- **Zero-Bloat REST & Engine Trace**: Automatically captures manga title, mirror, chapter number/URL, timestamp, page load counts (`loaded / total`), optional user notes, and sanitized HTTP/REST response summaries while **strictly omitting binary/image file bytes and redacting cookies/tokens**.
+- **Single-File Local Log + GitHub Issue Integration**: Appends structured diagnostic blocks into a single unified log file (`portable_data/logs/manga_error_reports.log`) and optionally posts directly to GitHub Issues via REST API (when a Personal Access Token is configured) or opens a pre-filled GitHub Issue form with one click.
 
 ---
 
@@ -163,6 +168,13 @@ Whenever you want to view a manga page, read comments, or inspect a chapter in y
 - **One-Click `.CBZ` Archiving**: Download chapters for offline reading as standard `.cbz` archives.
 - **Open Local Files (`Ctrl+O`)**: Open any local `.cbz` or `.zip` archive or image directory directly in GhostManga.
 - **Recycle Bin Protection**: Deleting downloaded or local items prompts for confirmation and moves files safely to the **Windows Recycle Bin** rather than permanently erasing them.
+
+### 9. 🚩 Reporting Broken Chapters & Inspecting Diagnostic Logs
+- **Report Directly from the Reader**: If a chapter stalls or loads with missing pages, click **`🚩 Report Issue`** in the Reader Side Menu (`M`), bottom HUD bar, or Chapter Loading/Error card.
+- **Choose Local Log, GitHub Issue, or Both**:
+  - **Save to Local Log**: Writes a clean diagnostic report (manga URL, chapter URL, page counts, your description, and sanitized REST/HTTP status & error previews without image/binary file clutter) into the single file `portable_data/logs/manga_error_reports.log`.
+  - **Save & Send to GitHub**: Saves locally and submits a structured GitHub Issue to `geataa/GhostManga` (silently in the background via GitHub REST API if an optional token is set, or via a pre-filled browser Issue page with full Markdown copied to the clipboard).
+  - View the unified report log anytime from the modal (**`📂 Open Log`**), **Library → Source Health**, or **Settings → Advanced**.
 
 ---
 
@@ -249,7 +261,7 @@ tests\run_text_input.bat
 
 ## 🤖 100% Vibe Coding
 
-This project embraces the future of software engineering: **GhostManga v1.0.1 was built 100% through Vibe Coding** orchestrated by **[@geataa](https://github.com/geataa)**:
+This project embraces the future of software engineering: **GhostManga v1.0.2 was built 100% through Vibe Coding** orchestrated by **[@geataa](https://github.com/geataa)**:
 
 - 🎯 **Human Vision, Product Direction & Live QA**: System architecture design, UX conception, performance specifications, and real-world validation by **[@geataa](https://github.com/geataa)**.
 - 🚀 **AI Agentic Execution (Antigravity, Claude & Codex)**: End-to-end C++20 native code synthesis, Win32 message loop design, Direct2D rendering pipelines, QuickJS-ng + Lexbor mirror engine integration, WebView2 anti-bot bridge, and multi-threaded synchronization.
@@ -259,25 +271,57 @@ We believe in radical transparency: AI-assisted development empowers solo creato
 
 ---
 
-## 🎮 Also From SkySoftwareStudios / geataa on Steam
+## 🎮 Also From SkySoft / geataa
 
-> By day, I work full-time as a software engineer. Evenings and weekends are dedicated to my passion for indie game development. In the spare moments left over from crafting games, I build tailored, high-performance native tools like **GhostManga** and **[Gety](https://github.com/geataa/Gety)** through modern **vibe coding** with AI.
-> 
-> When I'm not writing native tools, check out the game worlds I'm bringing to life on Steam:
+> By day, I work full-time as a software engineer. Evenings and weekends are dedicated to my passion for indie game development. In the spare moments left over from crafting games, I build tailored, ultra-lightweight native tools like **GhostManga**, **[GhostView](https://github.com/geataa/GhostView)**, and **[Gety](https://github.com/geataa/Gety)** through modern **vibe coding** with AI.
+>
+> When I'm not writing native tools, check out the game worlds I'm bringing to life on **Steam**, **iOS**, and **Android**:
+
+### 🖥️ PC Games on Steam
 
 <div align="center">
 
-### 🧗 [BouncyClimb](https://store.steampowered.com/app/4787630/)
+#### 🧗 [BouncyClimb](https://store.steampowered.com/app/4787630/)
 *A high-octane, physics-defying multiplayer climbing and platforming adventure! Race against your friends, scale hazardous heights, and master the bounce.*
 
 [![Play BouncyClimb on Steam](https://img.shields.io/badge/Steam-BouncyClimb-1b2838?style=for-the-badge&logo=steam&logoColor=white)](https://store.steampowered.com/app/4787630/)
 
 ---
 
-### 🍸 [Neon Angora](https://store.steampowered.com/app/4447940/)
+#### 🍸 [Neon Angora](https://store.steampowered.com/app/4447940/)
 *A groundbreaking social simulation and nightclub roleplaying experience powered by Local LLM AI. No canned dialogue trees—speak your mind, influence dynamic NPCs, uncover secrets, and experience a living story that reacts to who you choose to be.*
 
 [![Play Neon Angora on Steam](https://img.shields.io/badge/Steam-Neon%20Angora-1b2838?style=for-the-badge&logo=steam&logoColor=white)](https://store.steampowered.com/app/4447940/)
+
+</div>
+
+---
+
+### 📱 Mobile Games (Free on iOS & Android Closed Beta)
+
+Both mobile titles are **free to play on iPhone (App Store)** and currently in **Android Closed Testing** on Google Play. If you have an Android device, joining with your Google Play Gmail account and staying opted in for **14 days** helps tremendously toward the public Play Store launch!
+
+<div align="center">
+
+#### 🌿 [Hedge & Haven](https://apps.apple.com/app/id6831953060)
+*A cozy yet clever 3D tactical puzzle game! Strategically place limited fences across terraced 3D gardens to protect your sleeping friend from nocturnal creatures and carve out the largest possible safe haven.*
+
+[![Download Hedge & Haven on the App Store](https://img.shields.io/badge/App_Store-Free_on_iOS-0D96F6?style=for-the-badge&logo=apple&logoColor=white)](https://apps.apple.com/app/id6831953060)
+
+**🤖 Android Closed Beta (2 quick steps):**
+1. [Join the Testers Google Group](https://groups.google.com/g/hedgehaven-testers/about)
+2. [Opt in & Download on Google Play](https://play.google.com/apps/testing/com.ilterurgup.hedgeandhaven)
+
+---
+
+#### 🧟 [FingerRace: Zombie Road](https://apps.apple.com/app/id6834077431)
+*A fast-paced, zombie-packed old-school arcade racing game! Dodge hazards, smash through hordes of the undead, and chase high scores in pure retro arcade style.*
+
+[![Download FingerRace: Zombie Road on the App Store](https://img.shields.io/badge/App_Store-Free_on_iOS-0D96F6?style=for-the-badge&logo=apple&logoColor=white)](https://apps.apple.com/app/id6834077431)
+
+**🤖 Android Closed Beta (2 quick steps):**
+1. [Join the Testers Google Group](https://groups.google.com/g/fingerrace-testers/about)
+2. [Opt in & Download on Google Play](https://play.google.com/apps/testing/com.ilterurgup.fingerrace)
 
 </div>
 
@@ -292,5 +336,5 @@ You are free to use, modify, distribute, and incorporate GhostManga into private
 ---
 
 <p align="center">
-  Crafted with ❤️, Pure C++20, and 100% Vibe Coding by <b>SkySoftwareStudios / SkySoft (geataa)</b>.
+  Crafted with ❤️, Pure C++20, and 100% Vibe Coding by <b>SkySoft / geataa</b>.
 </p>

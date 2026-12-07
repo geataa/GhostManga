@@ -25,6 +25,7 @@ public:
     virtual void ExportBackupDialog() = 0; // ertelenir
     virtual void OpenDataFolder() = 0;     // ertelenir
     virtual void OpenDownloadsFolder() = 0;// ertelenir
+    virtual void OpenErrorReportLog() {}   // ertelenir; tekil hata rapor gunlugunu acar
     virtual void PurgeCache() = 0;
     virtual void CheckUpdatesNow() = 0;
     virtual void OpenSitesCatalog() = 0;

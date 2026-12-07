@@ -2,8 +2,10 @@
 #include "ChallengeDetector.h"
 #include "TransportRouter.h"
 #include "browser/WebViewHost.h"
+#include "core/IssueReporter.h"
 #include "core/Log.h"
 #include "core/Utf8.h"
+#include <chrono>
 #include <thread>
 
 namespace gm::net {
@@ -91,14 +93,22 @@ HttpResponse Fetcher::Fetch(HttpRequest req, int minDelayMs) {
     // 1. Check Transport Lane for this host
     TransportLane lane = TransportRouter::Instance().GetLane(host);
     if (req.allowBrowserFallback && lane == TransportLane::LaneC && browser::WebViewHost::Instance().IsAvailable()) {
+        const auto t0 = std::chrono::steady_clock::now();
         HttpResponse bRes = browser::WebViewHost::Instance().Execute(req, false);
+        const int durMs = (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
         const auto browserChallenge = ChallengeDetector::Detect(bRes);
         if (bRes.success && !browserChallenge.NeedsBrowser() && !browserChallenge.isBlocked) {
             TransportRouter::Instance().RecordSuccess(host, TransportLane::LaneC);
+            diag::IssueReporter::Instance().RecordHttpTrace(
+                req.method, req.url, bRes.finalUrl, "WebView2-LaneC",
+                bRes.status, bRes.GetHeader("content-type"), bRes.body, "", durMs);
             return bRes;
         }
         bRes.success = false;
         if (bRes.error.empty()) bRes.error = browserChallenge.reason.empty() ? "Tarayici kaynaga ulasamadi" : browserChallenge.reason;
+        diag::IssueReporter::Instance().RecordHttpTrace(
+            req.method, req.url, bRes.finalUrl, "WebView2-LaneC",
+            bRes.status, bRes.GetHeader("content-type"), bRes.body, bRes.error, durMs);
         return bRes;
     }
 
@@ -119,10 +129,27 @@ HttpResponse Fetcher::Fetch(HttpRequest req, int minDelayMs) {
     }
 
     // Perform HTTP request via Lane A/B (WinHTTP)
+    const auto winT0 = std::chrono::steady_clock::now();
     HttpResponse res = m_client.Send(req);
+    const int winDurMs = (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - winT0).count();
 
     // 2. Bot protection check on the response
     ChallengeInfo cInfo = ChallengeDetector::Detect(res);
+    {
+        std::string errMeta = res.error;
+        if (!cInfo.reason.empty()) {
+            if (!errMeta.empty()) errMeta += "; ";
+            errMeta += cInfo.reason;
+        }
+        const std::string srv = res.GetHeader("server");
+        if ((res.status >= 400 || cInfo.isBlocked) && !srv.empty()) {
+            if (!errMeta.empty()) errMeta += " ";
+            errMeta += "(server=" + srv + ")";
+        }
+        diag::IssueReporter::Instance().RecordHttpTrace(
+            req.method, req.url, res.finalUrl, "WinHTTP",
+            res.status, res.GetHeader("content-type"), res.body, errMeta, winDurMs);
+    }
     const bool nativeTransportFailure = !res.success &&
         (res.error.find("12175") != std::string::npos || res.error.find("12030") != std::string::npos);
     // Sources protected by Cloudflare/WAF often reject WinHTTP's TLS fingerprint
@@ -136,16 +163,24 @@ HttpResponse Fetcher::Fetch(HttpRequest req, int minDelayMs) {
         log::Write(L"[Fetch] Challenge detected on '%s' (%s). Escalating to Lane C (WebView2)...",
                    FromUtf8(host).c_str(), FromUtf8(cInfo.reason).c_str());
         if (cInfo.NeedsBrowser()) TransportRouter::Instance().RecordChallenge(host, cInfo.reason);
+        const auto wvT0 = std::chrono::steady_clock::now();
         HttpResponse bRes = browser::WebViewHost::Instance().Execute(req, false);
+        const int wvDurMs = (int)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - wvT0).count();
         const auto browserChallenge = ChallengeDetector::Detect(bRes);
         if (bRes.success && !browserChallenge.NeedsBrowser() && !browserChallenge.isBlocked) {
             if (nativeTransportFailure) TransportRouter::Instance().RecordChallenge(host, "WinHTTP tasiyici uyumsuzlugu");
             if (sourceBrowserSession) TransportRouter::Instance().RecordChallenge(host, "Kaynak tarayici oturumu gerektiriyor");
             TransportRouter::Instance().RecordSuccess(host, TransportLane::LaneC);
+            diag::IssueReporter::Instance().RecordHttpTrace(
+                req.method, req.url, bRes.finalUrl, "WebView2-Fallback",
+                bRes.status, bRes.GetHeader("content-type"), bRes.body, "", wvDurMs);
             return bRes;
         }
         bRes.success = false;
         if (bRes.error.empty()) bRes.error = browserChallenge.reason.empty() ? "Tarayici kaynaga ulasamadi" : browserChallenge.reason;
+        diag::IssueReporter::Instance().RecordHttpTrace(
+            req.method, req.url, bRes.finalUrl, "WebView2-Fallback",
+            bRes.status, bRes.GetHeader("content-type"), bRes.body, bRes.error, wvDurMs);
         return bRes;
     } else if (res.success && !cInfo.isBlocked) {
         TransportRouter::Instance().RecordSuccess(host, TransportLane::LaneA);

@@ -10,6 +10,7 @@ add_executable(GhostManga WIN32
     src/main.cpp
     src/core/Paths.cpp
     src/core/Log.cpp
+    src/core/IssueReporter.cpp
     src/core/Settings.cpp
     src/core/I18n.cpp
     src/core/FileIo.cpp

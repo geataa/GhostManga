@@ -1,5 +1,6 @@
 #include "ui/SettingsView.h"
 #include "core/I18n.h"
+#include "core/IssueReporter.h"
 #include "core/Paths.h"
 #include "ui/Icons.h"
 #include "ui/Theme.h"
@@ -255,6 +256,21 @@ void SettingsView::Draw(Renderer& r, Ui& ui, const D2D1_RECT_F& area, Settings& 
         }
         y += 52.0f * s;
         note(paths::IsPortable() ? T(S::PortableOn) : T(S::PortableOff));
+        y += 8.0f * s;
+        label(i18n::Literal(L"Manga Hata Bildirim Günlüğü (Tek Dosya)"));
+        const D2D1_RECT_F repBox = Rc(cl, y, cr, y + 40 * s);
+        r.FillRound(repBox, 8.0f * s, theme::Panel, 1.0f);
+        r.Text(diag::IssueReporter::ReportLogPath(), RcInset(repBox, 12 * s, 0), theme::Text, 13.0f * s,
+               Renderer::Align::Left, Renderer::Weight::Normal, 1.0f, false, true, true);
+        y += 48.0f * s;
+        if (w::TextButton(r, ui, Id("set.openreportlog"), Rc(cl, y, cl + 215 * s, y + 36 * s), i18n::Literal(L"🚩 Hata Logunu Aç"), true)) {
+            host.OpenErrorReportLog();
+        }
+        y += 46.0f * s;
+        kv(i18n::Literal(L"GitHub Bildirim Deposu"), set.githubRepo.empty() ? L"geataa/GhostManga" : set.githubRepo);
+        kv(i18n::Literal(L"GitHub Gönderim Kipi"), set.githubToken.empty()
+            ? i18n::Literal(L"Önceden doldurulmuş Issue sayfası (Token isteğe bağlı)")
+            : i18n::Literal(L"Doğrudan GitHub REST API (Token kayıtlı)"));
         break;
     }
     case 8: { // Hakkinda

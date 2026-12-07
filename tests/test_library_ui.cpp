@@ -23,6 +23,7 @@
 #include "engine/ChapterLoader.h"
 #include "engine/CbzWriter.h"
 #include "core/FileIo.h"
+#include "core/IssueReporter.h"
 #include "core/Json.h"
 #include "core/Utf8.h"
 #include <chrono>
@@ -80,6 +81,8 @@ struct LibraryViewTestAccess {
  static void FullDraw(LibraryView& view, Renderer& renderer, Ui& ui, const D2D1_RECT_F& area, ShellHost& host, Settings& settings, Library& library, double now) { view.Draw(renderer,ui,area,settings,library,host,now); }
  static const auto& SubListTargets(const LibraryView& view) { return view.m_subListDropTargets; }
  static const auto& GroupTargets(const LibraryView& view) { return view.m_groupDropTargets; }
+ static int SubListModalMode(const LibraryView& view) { return view.m_subListModalMode; }
+ static int CardMode(const LibraryView& view) { return view.m_cardMode; }
 };
 }
 using namespace gm;
@@ -451,7 +454,132 @@ int main(int argc,char** argv) {
   dragFrame(Input{px, py, true, false, false});
   dragFrame(Input{px, py, false, false, true});
   assert(dragLib.CountSeriesInSubList("OkumaGrubu")==3);
+
+  // MANGA-19: Clicking and double-clicking "+ Alt Liste" & Folder (📁) popup buttons must keep popup open and focused for immediate typing
+  D2D1_RECT_F createNewRc{};
+  for (const auto& t : LibraryViewTestAccess::SubListTargets(dragView)) {
+   if (t.isCreateNew) createNewRc = t.rc;
+  }
+  assert(createNewRc.right > createNewRc.left);
+  const float nbx = (createNewRc.left + createNewRc.right) * 0.5f;
+  const float nby = (createNewRc.top + createNewRc.bottom) * 0.5f;
+  // Click 1 opens "+ Alt Liste", immediate Click 2 (double-click / bounce outside centered modal card) must NOT close it!
+  dragFrame(Input{nbx, nby, true, true, false});
+  dragFrame(Input{nbx, nby, false, false, true});
+  assert(LibraryViewTestAccess::SubListModalMode(dragView) == 1 && dragView.HasFocusedTextInput());
+  dragFrame(Input{nbx, nby, true, true, false});
+  dragFrame(Input{nbx, nby, false, false, true});
+  assert(LibraryViewTestAccess::SubListModalMode(dragView) == 1 && dragView.HasFocusedTextInput());
+  // Clicking modal title/padding inside card (640, 290) must NOT defocus input so typing 'L' works instead of triggering app hotkeys
+  dragFrame(Input{640.0f, 290.0f, true, true, false});
+  dragFrame(Input{640.0f, 290.0f, false, false, true});
+  assert(LibraryViewTestAccess::SubListModalMode(dragView) == 1 && dragView.HasFocusedTextInput());
+  for (wchar_t ch : std::wstring(L"LehceListe")) assert(dragView.OnChar(ch));
+  assert(dragView.OnKey(VK_RETURN));
+  dragFrame(Input{});
+  assert(LibraryViewTestAccess::SubListModalMode(dragView) == 0);
+  assert(std::find(dragLib.CustomLists().begin(), dragLib.CustomLists().end(), "LehceListe") != dragLib.CustomLists().end());
+
+  // Open Card Sub-List Folder Popup (Mode 2) and verify double-click guard + immediate typing + Enter submission
+  dragView.SetActiveSubList("");
+  dragFrame(Input{});
+  dragView.OpenCardSubListModal(0, -1, 1180.0f, 260.0f);
+  dragFrame(Input{});
+  assert(LibraryViewTestAccess::SelectedRow(dragView) == 0 && LibraryViewTestAccess::CardMode(dragView) == 2 && dragView.HasFocusedTextInput());
+  // Double-click bounce at trigger (1180, 260) outside centered card must NOT close Mode 2
+  dragFrame(Input{1180.0f, 260.0f, true, true, false});
+  dragFrame(Input{1180.0f, 260.0f, false, false, true});
+  assert(LibraryViewTestAccess::SelectedRow(dragView) == 0 && LibraryViewTestAccess::CardMode(dragView) == 2 && dragView.HasFocusedTextInput());
+  for (wchar_t ch : std::wstring(L"LazyFolder")) assert(dragView.OnChar(ch));
+  assert(dragView.OnKey(VK_RETURN));
+  dragFrame(Input{});
+  assert(dragLib.CountSeriesInSubList("LazyFolder") == 3);
+  // Intentional backdrop click away from card & after bounce window closes Mode 2
+  now += 1.0;
+  dragFrame(Input{40.0f, 40.0f, true, true, false});
+  dragFrame(Input{40.0f, 40.0f, false, false, true});
+  assert(LibraryViewTestAccess::SelectedRow(dragView) == -1);
+
   DeleteFileW(dragPath.c_str()); DeleteFileW((dragPath + L".bak").c_str());
+ }
+
+ // MANGA-20: Sanitized REST logger (binary/image exclusion, secret redaction), single-file manga_error_reports.log, GitHub formatting, and Reader button
+ {
+  auto& rep = diag::IssueReporter::Instance();
+  rep.ClearTraces();
+  const std::wstring repLogPath = diag::IssueReporter::ReportLogPath();
+  std::string prevReportLog;
+  const auto prevLogRes = fileio::ReadText(repLogPath, 16 * 1024 * 1024, prevReportLog);
+  DeleteFileW(repLogPath.c_str());
+
+  // 1. Binary image bytes must be detected and omitted from diagnostic previews
+  std::string fakeWebp = "RIFF\x24\x00\x00\x00WEBPvp8 data binary pixels";
+  std::string fakePng = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDRRAWBINARY";
+  assert(diag::IssueReporter::IsBinaryPayload("image/webp", "https://cdn.asura.invalid/01.webp", fakeWebp));
+  assert(diag::IssueReporter::IsBinaryPayload("application/octet-stream", "https://cdn.asura.invalid/02.png", fakePng));
+  assert(!diag::IssueReporter::IsBinaryPayload("application/json", "https://api.asura.invalid/chapter/42", "{\"pages\":[]}"));
+  assert(diag::IssueReporter::RedactUrlSecrets("https://api.asura.invalid/ch?id=42&token=TOPSECRET&sig=999") ==
+         "https://api.asura.invalid/ch?id=42&token=***&sig=***");
+
+  rep.RecordHttpTrace("GET", "https://api.asura.invalid/v1/chapter/42?token=HIDDEN123", "", "WinHTTP", 200,
+                      "application/json; charset=utf-8",
+                      "{\"status\":\"error\",\"message\":\"Lazy pages missing\",\"token\":\"SECRET_JSON_TOK\"}", "", 145);
+  rep.RecordHttpTrace("GET", "https://asura.invalid/chapter-42", "", "WinHTTP", 403,
+                      "text/html",
+                      "<html><head><title>Just a moment...</title><script>window._cf=123456;</script></head><body>Enable JavaScript and cookies to continue</body></html>",
+                      "Cloudflare challenge (server=cloudflare)", 210);
+  rep.RecordHttpTrace("GET", "https://cdn.asura.invalid/ch42/001.webp", "", "WinHTTP", 200, "image/webp", fakeWebp, "", 65);
+  rep.RecordHttpTrace("GET", "https://cdn.asura.invalid/ch42/002.webp", "", "WinHTTP", 200, "image/webp", fakeWebp, "", 70);
+  rep.RecordHttpTrace("GET", "https://cdn.asura.invalid/ch42/003.png", "", "WinHTTP", 404, "image/png", fakePng, "HTTP 404", 50);
+  rep.RecordEngineEvent("ChapterLoader.Incomplete", "https://asura.invalid/chapter-42", "Mirror=Asura -> Yalnizca 2/15 sayfa basariyla indirildi");
+
+  diag::IssueReportData r1;
+  r1.mangaTitle = L"Solo Leveling";
+  r1.mirrorName = "Asura Scans";
+  r1.mangaUrl = "https://asura.invalid/series/solo-leveling";
+  r1.chapterTitle = L"Bölüm 42";
+  r1.chapterUrl = "https://asura.invalid/chapter-42";
+  r1.chapterIndex = 41;
+  r1.totalChapters = 200;
+  r1.loadedPages = 2;
+  r1.totalPages = 15;
+  r1.currentPage = 2;
+  r1.category = L"Eksik Sayfa Var";
+  r1.userNote = L"Ilk 2 sayfa acildi ama diger sayfalar yuklenmiyor kankam";
+
+  std::string repId1, repId2;
+  assert(rep.SaveToLocalLog(r1, &repId1));
+  diag::IssueReportData r2 = r1;
+  r2.chapterTitle = L"Bölüm 43";
+  r2.userNote = L"Hicbir sayfa gelmedi";
+  assert(rep.SaveToLocalLog(r2, &repId2));
+
+  std::string singleLogContent;
+  assert(fileio::ReadText(repLogPath, 4 * 1024 * 1024, singleLogContent) == fileio::ReadResult::Ok);
+  // Both reports live in the exact same single log file, with REST previews, redacted secrets, and ZERO binary payload bytes!
+  assert(singleLogContent.find("Solo Leveling") != std::string::npos);
+  assert(singleLogContent.find("https://asura.invalid/chapter-42") != std::string::npos);
+  assert(singleLogContent.find("2 / 15 loaded") != std::string::npos);
+  assert(singleLogContent.find("Ilk 2 sayfa acildi") != std::string::npos);
+  assert(singleLogContent.find("Hicbir sayfa gelmedi") != std::string::npos);
+  assert(singleLogContent.find("Lazy pages missing") != std::string::npos);
+  assert(singleLogContent.find("[Title: Just a moment...] Enable JavaScript and cookies to continue") != std::string::npos);
+  assert(singleLogContent.find("window._cf") == std::string::npos);
+  assert(singleLogContent.find("HIDDEN123") == std::string::npos);
+  assert(singleLogContent.find("SECRET_JSON_TOK") == std::string::npos);
+  assert(singleLogContent.find("WEBPvp8") == std::string::npos);
+  assert(singleLogContent.find("IHDRRAWBINARY") == std::string::npos);
+  assert(singleLogContent.find("[BINARY/FILE payload omitted]") != std::string::npos);
+
+  const auto ghFallback = rep.SubmitToGithub(r1, repId1, L"geataa/GhostManga", L"");
+  assert(!ghFallback.usedApi && !ghFallback.prefillUrl.empty());
+  assert(ghFallback.prefillUrl.rfind("https://github.com/geataa/GhostManga/issues/new?title=", 0) == 0);
+  assert(ghFallback.markdownBody.find("Solo Leveling") != std::string::npos);
+  assert(ghFallback.markdownBody.find("WEBPvp8") == std::string::npos);
+
+  // Restore previous log file if one existed before running tests
+  if (prevLogRes == fileio::ReadResult::Ok) fileio::WriteAtomic(repLogPath, prevReportLog);
+  else DeleteFileW(repLogPath.c_str());
  }
 
  mirrors.Shutdown();

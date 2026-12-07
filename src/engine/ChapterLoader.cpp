@@ -3,6 +3,7 @@
 #include "engine/ImageValidation.h"
 #include "core/Paths.h"
 #include "core/FileIo.h"
+#include "core/IssueReporter.h"
 #include "core/Log.h"
 #include "core/Utf8.h"
 #include "engine/LocalSource.h"
@@ -115,10 +116,23 @@ bool ChapterLoader::DownloadChapter(const std::string& mirrorName,
         if(images.size()>2 && (int)images.size()>=previousTotal) break;
         if(attempt<2 && !RetryPause(400*(attempt+1),shouldCancel)) return false;
     }
-    if(images.empty()) { log::Write(L"[ChapterLoader] Page list failed after 3 attempts"); return false; }
-    if((int)images.size()<previousTotal) {
-        log::Write(L"[ChapterLoader] Incomplete page list after 3 attempts (%zu/%d)",images.size(),previousTotal); return false;
+    if(images.empty()) {
+        log::Write(L"[ChapterLoader] Page list failed after 3 attempts");
+        diag::IssueReporter::Instance().RecordEngineEvent(
+            "ChapterLoader.GetChapterImages", safeChapterUrl,
+            "Mirror=" + mirrorName + " -> 3 denemede 0 resim URL'si dondu");
+        return false;
     }
+    if((int)images.size()<previousTotal) {
+        log::Write(L"[ChapterLoader] Incomplete page list after 3 attempts (%zu/%d)",images.size(),previousTotal);
+        diag::IssueReporter::Instance().RecordEngineEvent(
+            "ChapterLoader.IncompleteList", safeChapterUrl,
+            "Mirror=" + mirrorName + " -> Eksik sayfa listesi (" + std::to_string(images.size()) + "/" + std::to_string(previousTotal) + ")");
+        return false;
+    }
+    diag::IssueReporter::Instance().RecordEngineEvent(
+        "ChapterLoader.Start", safeChapterUrl,
+        "Mirror=" + mirrorName + " -> " + std::to_string(images.size()) + " sayfa URL'si bulundu (Referer=" + imageReferer + ")");
     fileio::WriteAtomic(cacheDir+L"\\.expected",std::to_string(images.size()));
     DeleteFileW((cacheDir+L"\\.complete").c_str());
 
@@ -204,7 +218,15 @@ bool ChapterLoader::DownloadChapter(const std::string& mirrorName,
                 log::Write(L"[ChapterLoader] Page %d attempt %d/4 failed (HTTP %d)",i+1,attempt+1,resp.status);
                 if(attempt<3 && !RetryPause(250*(1<<attempt),[&]{return cancelled.load() || (shouldCancel && shouldCancel());})) {cancelled=true;break;}
             }
-            if(!valid) continue;
+            if(!valid) {
+                diag::IssueReporter::Instance().RecordEngineEvent(
+                    "ChapterLoader.PageFail", imgUrl,
+                    "Sayfa #" + std::to_string(i + 1) + "/" + std::to_string(total) +
+                    " indirilemedi veya gecerli bir resim degil (HTTP " + std::to_string(resp.status) +
+                    ", bytes=" + std::to_string(resp.body.size()) +
+                    ", ct=" + resp.GetHeader("content-type") + ")");
+                continue;
+            }
 
             // Write safely with unique temp file per thread to avoid sharing violations
             std::wstring tmpPath = pagePath + L"." + std::to_wstring(GetCurrentThreadId()) + L".tmp";
@@ -243,6 +265,10 @@ bool ChapterLoader::DownloadChapter(const std::string& mirrorName,
     if (downloadedCount.load() >= total && total > 0) {
         std::wstring marker = cacheDir + L"\\.complete";
         fileio::WriteAtomic(marker, std::to_string(total));
+    } else {
+        diag::IssueReporter::Instance().RecordEngineEvent(
+            "ChapterLoader.Incomplete", safeChapterUrl,
+            "Mirror=" + mirrorName + " -> Yalnizca " + std::to_string(downloadedCount.load()) + "/" + std::to_string(total) + " sayfa basariyla indirildi");
     }
 
     return downloadedCount.load() == total;

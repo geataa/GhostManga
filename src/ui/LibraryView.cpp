@@ -706,6 +706,10 @@ bool LibraryView::OnKey(UINT vk, bool ctrl, bool shift) {
             if (m_subListInput.OnKey(vk, ctrl, shift)) return true;
         }
         if (m_subListModalMode == 4) {
+            if (vk == VK_UP) { m_bulkSubListScroll = std::clamp(m_bulkSubListScroll - 42.0f, 0.0f, m_bulkSubListMaxScroll); return true; }
+            if (vk == VK_DOWN) { m_bulkSubListScroll = std::clamp(m_bulkSubListScroll + 42.0f, 0.0f, m_bulkSubListMaxScroll); return true; }
+            if (vk == VK_PRIOR) { m_bulkSubListScroll = std::clamp(m_bulkSubListScroll - 210.0f, 0.0f, m_bulkSubListMaxScroll); return true; }
+            if (vk == VK_NEXT) { m_bulkSubListScroll = std::clamp(m_bulkSubListScroll + 210.0f, 0.0f, m_bulkSubListMaxScroll); return true; }
             if (m_bulkSubListSearch.focused) {
                 const std::wstring before = m_bulkSubListSearch.text;
                 if (m_bulkSubListSearch.OnKey(vk, ctrl, shift)) {
@@ -713,10 +717,6 @@ bool LibraryView::OnKey(UINT vk, bool ctrl, bool shift) {
                     return true;
                 }
             }
-            if (vk == VK_UP) { m_bulkSubListScroll = std::clamp(m_bulkSubListScroll - 42.0f, 0.0f, m_bulkSubListMaxScroll); return true; }
-            if (vk == VK_DOWN) { m_bulkSubListScroll = std::clamp(m_bulkSubListScroll + 42.0f, 0.0f, m_bulkSubListMaxScroll); return true; }
-            if (vk == VK_PRIOR) { m_bulkSubListScroll = std::clamp(m_bulkSubListScroll - 210.0f, 0.0f, m_bulkSubListMaxScroll); return true; }
-            if (vk == VK_NEXT) { m_bulkSubListScroll = std::clamp(m_bulkSubListScroll + 210.0f, 0.0f, m_bulkSubListMaxScroll); return true; }
         }
         return true;
     }
@@ -751,16 +751,24 @@ bool LibraryView::OnKey(UINT vk, bool ctrl, bool shift) {
         }
     }
     if (m_selectedRowIndex >= 0) {
-        if (m_cardMode == 2 && m_cardSubListInput.focused) {
-            if (vk == VK_RETURN) {
-                m_cardSubListSubmitPending = true;
-                return true;
-            }
+        if (m_cardMode == 2) {
             if (vk == VK_ESCAPE) {
                 m_cardSubListInput.focused = false;
+                if (m_cardSubListPrevMode >= 0) m_cardMode = m_cardSubListPrevMode;
+                else { m_selectedRowIndex = -1; m_cardMode = 0; }
                 return true;
             }
-            if (m_cardSubListInput.OnKey(vk, ctrl, shift)) return true;
+            if (vk == VK_UP) { m_cardSubListsScroll = std::clamp(m_cardSubListsScroll - 40.0f, 0.0f, m_cardSubListsMaxScroll); return true; }
+            if (vk == VK_DOWN) { m_cardSubListsScroll = std::clamp(m_cardSubListsScroll + 40.0f, 0.0f, m_cardSubListsMaxScroll); return true; }
+            if (vk == VK_PRIOR) { m_cardSubListsScroll = std::clamp(m_cardSubListsScroll - 180.0f, 0.0f, m_cardSubListsMaxScroll); return true; }
+            if (vk == VK_NEXT) { m_cardSubListsScroll = std::clamp(m_cardSubListsScroll + 180.0f, 0.0f, m_cardSubListsMaxScroll); return true; }
+            if (m_cardSubListInput.focused) {
+                if (vk == VK_RETURN) {
+                    m_cardSubListSubmitPending = true;
+                    return true;
+                }
+                if (m_cardSubListInput.OnKey(vk, ctrl, shift)) return true;
+            }
         }
         if (m_cardMode == 1 && m_chapterSearch.focused) {
             if (m_chapterSearch.OnKey(vk, ctrl, shift)) return true;
@@ -770,21 +778,12 @@ bool LibraryView::OnKey(UINT vk, bool ctrl, bool shift) {
             }
         }
         if (vk == VK_ESCAPE) {
-            if (m_cardMode == 2) {
-                if (m_cardSubListPrevMode >= 0) m_cardMode = m_cardSubListPrevMode;
-                else { m_selectedRowIndex = -1; m_cardMode = 0; }
-            } else if (m_cardMode == 1) {
+            if (m_cardMode == 1) {
                 m_cardMode = 0;
             } else {
                 m_selectedRowIndex = -1;
             }
             return true;
-        }
-        if (m_cardMode == 2 && !m_cardSubListInput.focused) {
-            if (vk == VK_UP) { m_cardSubListsScroll = std::clamp(m_cardSubListsScroll - 40.0f, 0.0f, m_cardSubListsMaxScroll); return true; }
-            if (vk == VK_DOWN) { m_cardSubListsScroll = std::clamp(m_cardSubListsScroll + 40.0f, 0.0f, m_cardSubListsMaxScroll); return true; }
-            if (vk == VK_PRIOR) { m_cardSubListsScroll = std::clamp(m_cardSubListsScroll - 180.0f, 0.0f, m_cardSubListsMaxScroll); return true; }
-            if (vk == VK_NEXT) { m_cardSubListsScroll = std::clamp(m_cardSubListsScroll + 180.0f, 0.0f, m_cardSubListsMaxScroll); return true; }
         }
         if (m_cardMode == 1 && !m_chapterSearch.focused) {
             if (vk == VK_UP) {
@@ -988,12 +987,24 @@ void LibraryView::Draw(Renderer& r, Ui& ui, const D2D1_RECT_F& area, Settings& s
 
     if(m_tab==kLocal) RebuildLocal(set, lib);
     const std::vector<std::wstring>& recent = ExistingRecent(set.recent);
+    const size_t baseOcc = ui.OcclusionCount();
     const bool hasSeries = !m_rows.empty();
     const bool hasLocal = !recent.empty() || !m_localGroups.empty();
     // Search, sources and diagnostics remain available with an empty library.
     if (!hasSeries && !hasLocal && lib.CustomLists().empty() && m_subListModalMode == 0 && m_tab == kSeries) m_tab = kSearch;
 
-    const bool modalOpen = (m_selectedRowIndex >= 0 && (size_t)m_selectedRowIndex < m_rows.size()) || m_subListModalMode > 0;
+    m_subListModalWasOpen = (m_subListModalMode > 0);
+    m_detailModalWasOpen = (m_selectedRowIndex >= 0 && (size_t)m_selectedRowIndex < m_rows.size());
+    if (m_subListModalWasOpen && m_subListModalNeedsOpenStamp) {
+        m_subListModalOpenedAt = now;
+        m_subListModalNeedsOpenStamp = false;
+    }
+    if (m_detailModalWasOpen && m_detailModalNeedsOpenStamp) {
+        m_detailModalOpenedAt = now;
+        m_detailModalNeedsOpenStamp = false;
+    }
+
+    const bool modalOpen = m_detailModalWasOpen || m_subListModalWasOpen;
     if (modalOpen || (m_tab == kLocal && !m_localSelected.empty())) {
         // Alttaki bilesenlerin (toolbar, butonlar, satirlar) tiklanmasini engelle
         ui.Occlude(area);
@@ -1099,29 +1110,37 @@ void LibraryView::Draw(Renderer& r, Ui& ui, const D2D1_RECT_F& area, Settings& s
            Renderer::Align::Center);
 
     if (m_sortMenuOpen && (m_tab == kSeries || m_tab == kSites)) {
-        ui.ClearOcclusion();
+        ui.RestoreOcclusion(baseOcc);
         DrawSortMenu(r, ui, set, host);
     }
 
     const bool isModalNow = (m_selectedRowIndex >= 0 && (size_t)m_selectedRowIndex < m_rows.size());
+    if (isModalNow && !m_detailModalWasOpen && m_detailModalNeedsOpenStamp) {
+        m_detailModalOpenedAt = now;
+        m_detailModalNeedsOpenStamp = false;
+    }
     if (isModalNow) {
-        // Modal cizilmeden once occlusion'i temizle ki kart ve dugmeleri tiklanabilsin
-        ui.ClearOcclusion();
-        DrawDetailCard(r, ui, area, lib, host, set);
+        // Modal cizilmeden once yalnızca LibraryView katmanının occlusion'ini geri sar
+        ui.RestoreOcclusion(baseOcc);
+        DrawDetailCard(r, ui, area, lib, host, set, now);
     }
 
     if (m_chDropdownOpen) {
-        ui.ClearOcclusion();
+        ui.RestoreOcclusion(baseOcc);
         DrawRowChapterDropdown(r, ui, area, host, now);
     }
 
     if (m_resetConfirmStep > 0) {
-        ui.ClearOcclusion();
+        ui.RestoreOcclusion(baseOcc);
         DrawResetConfirmModal(r, ui, area, lib, set, host);
     }
 
+    if (m_subListModalMode > 0 && !m_subListModalWasOpen && m_subListModalNeedsOpenStamp) {
+        m_subListModalOpenedAt = now;
+        m_subListModalNeedsOpenStamp = false;
+    }
     if (m_subListModalMode > 0) {
-        ui.ClearOcclusion();
+        ui.RestoreOcclusion(baseOcc);
         DrawSubListModal(r, ui, area, set, lib, host, now);
     }
 }
@@ -1244,7 +1263,7 @@ void LibraryView::DrawSubListBar(Renderer& r, Ui& ui, const D2D1_RECT_F& rc, Set
     m_subListDropTargets.push_back({ "", newRc, true });
     if (w::TextButton(r, ui, Id("lib.sl.new"), newRc, newLbl, false)) {
         m_pendingSubListAssignKeys.clear();
-        OpenCreateSubListModal();
+        OpenCreateSubListModal(ui.In().mx, ui.In().my);
         host.Invalidate();
     }
     ui.Tip(Id("lib.sl.new"), i18n::Literal(L"Yeni alt liste oluştur (veya bir mangayı/grubu buraya sürükleyip bırakın)"), newRc);
@@ -1255,6 +1274,9 @@ void LibraryView::DrawSubListBar(Renderer& r, Ui& ui, const D2D1_RECT_F& rc, Set
         if (w::IconButton(r, ui, Id("lib.sl.del"), delRc, Icon::Trash, 15.0f * s, i18n::Literal(L"Alt Listeyi Sil"))) {
             m_subListModalMode = 3;
             m_subListInput.focused = false;
+            m_subListModalNeedsOpenStamp = true;
+            m_subListModalOpenX = ui.In().mx;
+            m_subListModalOpenY = ui.In().my;
             host.Invalidate();
         }
         rightEdge = delRc.left - gap;
@@ -1268,6 +1290,9 @@ void LibraryView::DrawSubListBar(Renderer& r, Ui& ui, const D2D1_RECT_F& rc, Set
             m_subListInput.SetText(FromUtf8(m_activeSubList));
             m_subListInput.SelectAll();
             m_subListInput.focused = true;
+            m_subListModalNeedsOpenStamp = true;
+            m_subListModalOpenX = ui.In().mx;
+            m_subListModalOpenY = ui.In().my;
             host.Invalidate();
         }
         rightEdge = renRc.left - gap;
@@ -1281,6 +1306,9 @@ void LibraryView::DrawSubListBar(Renderer& r, Ui& ui, const D2D1_RECT_F& rc, Set
                 m_bulkSubListSearch.Clear();
                 m_bulkSubListSearch.focused = true;
                 m_bulkSubListScroll = 0.0f;
+                m_subListModalNeedsOpenStamp = true;
+                m_subListModalOpenX = ui.In().mx;
+                m_subListModalOpenY = ui.In().my;
                 host.Invalidate();
             }
             ui.Tip(Id("lib.sl.bulk"), i18n::Literal(L"Genel listeden tekil mangaları veya tüm grupları tek tıkla bu alt listeye ekle"), bulkRc);
@@ -1428,6 +1456,20 @@ void LibraryView::DrawSubListModal(Renderer& r, Ui& ui, const D2D1_RECT_F& area,
     const float s = r.Scale();
     r.Fill(area, theme::Black, 0.65f);
 
+    auto backdropClicked = [&](uint32_t bdId, const D2D1_RECT_F& cardRc) -> bool {
+        if (!m_subListModalWasOpen) return false;
+        if (m_subListModalOpenedAt > 0.0 && (now - m_subListModalOpenedAt) < 0.45 &&
+            m_subListModalOpenX >= 0.0f &&
+            std::hypot(ui.In().mx - m_subListModalOpenX, ui.In().my - m_subListModalOpenY) <= 36.0f * s) {
+            return false;
+        }
+        const size_t occBefore = ui.OcclusionCount();
+        ui.Occlude(cardRc);
+        const bool clicked = ui.Button(bdId, area);
+        ui.RestoreOcclusion(occBefore);
+        return clicked;
+    };
+
     if (m_subListModalMode == 4) {
         if (m_activeSubList.empty()) {
             m_subListModalMode = 0;
@@ -1438,7 +1480,7 @@ void LibraryView::DrawSubListModal(Renderer& r, Ui& ui, const D2D1_RECT_F& area,
         const float cardH = std::min(540.0f * s, RcH(area) - 32.0f * s);
         const D2D1_RECT_F card = RcWH(area.left + (RcW(area) - cardW) * 0.5f, area.top + (RcH(area) - cardH) * 0.5f, cardW, cardH);
 
-        if (ui.In().pressed && !RcHit(card, ui.In().mx, ui.In().my)) {
+        if (backdropClicked(Id("sl.bulk.backdrop"), card)) {
             m_subListModalMode = 0;
             m_bulkSubListSearch.focused = false;
             host.Invalidate();
@@ -1515,6 +1557,7 @@ void LibraryView::DrawSubListModal(Renderer& r, Ui& ui, const D2D1_RECT_F& area,
             m_bulkSubListScroll = 0.0f;
             host.Invalidate();
         }
+        m_bulkSubListSearch.focused = true;
         if (w::TextButton(r, ui, Id("sl.bulk.addall"), addAllRc, i18n::Literal(L"Tümünü Ekle"), false, !filtered.empty())) {
             std::vector<std::string> allKeys;
             for (const auto& f : filtered) {
@@ -1600,7 +1643,7 @@ void LibraryView::DrawSubListModal(Renderer& r, Ui& ui, const D2D1_RECT_F& area,
     const float cardH = (m_subListModalMode == 3) ? 200.0f * s : 196.0f * s;
     const D2D1_RECT_F card = RcWH(area.left + (RcW(area) - cardW) * 0.5f, area.top + (RcH(area) - cardH) * 0.5f, cardW, cardH);
 
-    if (ui.In().pressed && !RcHit(card, ui.In().mx, ui.In().my)) {
+    if (backdropClicked(Id("sl.modal.backdrop"), card)) {
         m_subListModalMode = 0;
         m_subListInput.focused = false;
         m_subListSubmitPending = false;
@@ -1663,6 +1706,7 @@ void LibraryView::DrawSubListModal(Renderer& r, Ui& ui, const D2D1_RECT_F& area,
 
     const D2D1_RECT_F inputRc = Rc(card.left + 22.0f * s, card.top + 64.0f * s, card.right - 22.0f * s, card.top + 102.0f * s);
     m_subListInput.Draw(r, ui, Id("sl.modal.input"), inputRc, i18n::Literal(L"Alt liste adı girin (örn. Favoriler, Okunacaklar, Manhwa)..."), false, now);
+    m_subListInput.focused = true;
 
     const wchar_t* okText = (m_subListModalMode == 1) ? i18n::Literal(L"Oluştur") : i18n::Literal(L"Kaydet");
     const bool clickedOk = w::TextButton(r, ui, Id("sl.modal.ok"), confirmRc, okText, true);
@@ -1672,7 +1716,11 @@ void LibraryView::DrawSubListModal(Renderer& r, Ui& ui, const D2D1_RECT_F& area,
         // Trim whitespace
         const size_t f = rawUtf8.find_first_not_of(" \t\r\n");
         const std::string trimmed = (f == std::string::npos) ? std::string() : rawUtf8.substr(f, rawUtf8.find_last_not_of(" \t\r\n") - f + 1);
-        if (trimmed.empty()) return;
+        if (trimmed.empty()) {
+            m_subListInput.focused = true;
+            if (clickedOk) host.Toast(i18n::Literal(L"Lütfen alt liste adını yazın."));
+            return;
+        }
 
         if (m_subListModalMode == 1) {
             if (lib.AddCustomList(trimmed)) {
@@ -1811,7 +1859,7 @@ void LibraryView::HandleDragAndDrop(Renderer& r, Ui& ui, const D2D1_RECT_F& list
         if (hitSub) {
             if (hitSub->isCreateNew) {
                 m_pendingSubListAssignKeys = m_dragKeys;
-                OpenCreateSubListModal();
+                OpenCreateSubListModal(ui.In().mx, ui.In().my);
                 host.Invalidate();
             } else {
                 lib.SetGroupSubList(m_dragKeys, hitSub->listName, true);
@@ -1924,6 +1972,9 @@ void LibraryView::DrawSeriesList(Renderer& r, Ui& ui, const D2D1_RECT_F& list, S
                 m_bulkSubListSearch.Clear();
                 m_bulkSubListSearch.focused = true;
                 m_bulkSubListScroll = 0.0f;
+                m_subListModalNeedsOpenStamp = true;
+                m_subListModalOpenX = ui.In().mx;
+                m_subListModalOpenY = ui.In().my;
                 host.Invalidate();
             }
         } else {
@@ -2009,12 +2060,7 @@ void LibraryView::DrawSeriesList(Renderer& r, Ui& ui, const D2D1_RECT_F& list, S
             const D2D1_RECT_F slGrpRc = RcWH(rdRc.left - 5.0f * s - 28.0f * s, by, 28.0f * s, btnH);
             if (w::IconButton(r, ui, Id("lib.grp.sl", grpHash), slGrpRc, Icon::Folder, 15.0f * s, i18n::Literal(L"Bu grubu olduğu gibi alt listelere ekle veya çıkar"))) {
                 gActionClicked = true;
-                m_selectedRowIndex = (int)item.rowIndex;
-                m_cardMode = 2;
-                m_cardSubListPrevMode = -1;
-                m_cardSubListsScroll = 0.0f;
-                m_cardSubListInput.Clear();
-                m_cardSubListInput.focused = false;
+                OpenCardSubListModal((int)item.rowIndex, -1, ui.In().mx, ui.In().my);
                 host.Invalidate();
             }
 
@@ -2252,12 +2298,7 @@ void LibraryView::DrawSeriesList(Renderer& r, Ui& ui, const D2D1_RECT_F& list, S
         const D2D1_RECT_F slRowRc = RcWH(tagsLeft - actBtnW, by, actBtnW, btnH);
         if (w::IconButton(r, ui, Id("lib.row.sl", rowKeyHash), slRowRc, Icon::Folder, 15.0f * s, i18n::Literal(L"Alt listelere ekle veya çıkar"))) {
             actionClicked = true;
-            m_selectedRowIndex = (int)item.rowIndex;
-            m_cardMode = 2;
-            m_cardSubListPrevMode = -1;
-            m_cardSubListsScroll = 0.0f;
-            m_cardSubListInput.Clear();
-            m_cardSubListInput.focused = false;
+            OpenCardSubListModal((int)item.rowIndex, -1, ui.In().mx, ui.In().my);
             host.Invalidate();
         }
         tagsLeft = slRowRc.left - 4.0f * s;
@@ -2369,6 +2410,9 @@ void LibraryView::DrawSeriesList(Renderer& r, Ui& ui, const D2D1_RECT_F& list, S
             m_selectedRowIndex = (int)item.rowIndex;
             m_cardMode = 0;
             m_cardSourcesScroll = 0;
+            m_detailModalNeedsOpenStamp = true;
+            m_detailModalOpenX = ui.In().mx;
+            m_detailModalOpenY = ui.In().my;
             host.Invalidate();
         }
     }
@@ -2403,6 +2447,9 @@ void LibraryView::DrawCardGrid(Renderer& r, Ui& ui, const D2D1_RECT_F& list, Set
                 m_bulkSubListSearch.Clear();
                 m_bulkSubListSearch.focused = true;
                 m_bulkSubListScroll = 0.0f;
+                m_subListModalNeedsOpenStamp = true;
+                m_subListModalOpenX = ui.In().mx;
+                m_subListModalOpenY = ui.In().my;
                 host.Invalidate();
             }
         } else {
@@ -2575,12 +2622,7 @@ void LibraryView::DrawCardGrid(Renderer& r, Ui& ui, const D2D1_RECT_F& list, Set
             if (w::IconButton(r, ui, Id("lib.p.grp.sl", grpHash), gSlRc, Icon::Folder, 14.0f * s,
                               i18n::Literal(L"Grubu olduğu gibi alt listeye ekle veya çıkar"))) {
                 grpActionClicked = true;
-                m_selectedRowIndex = (int)item.rowIndex;
-                m_cardMode = 2;
-                m_cardSubListPrevMode = -1;
-                m_cardSubListsScroll = 0.0f;
-                m_cardSubListInput.Clear();
-                m_cardSubListInput.focused = false;
+                OpenCardSubListModal((int)item.rowIndex, -1, ui.In().mx, ui.In().my);
                 host.Invalidate();
             }
 
@@ -2737,12 +2779,7 @@ void LibraryView::DrawCardGrid(Renderer& r, Ui& ui, const D2D1_RECT_F& list, Set
         lx += miniW + 4.0f * s;
         if (w::IconButton(r, ui, Id("lib.p.sl", (uint32_t)i), slMiniRc, Icon::Folder, 13.5f * s, i18n::Literal(L"Alt listelere ekle veya çıkar"))) {
             subActionClicked = true;
-            m_selectedRowIndex = (int)item.rowIndex;
-            m_cardMode = 2;
-            m_cardSubListPrevMode = -1;
-            m_cardSubListsScroll = 0.0f;
-            m_cardSubListInput.Clear();
-            m_cardSubListInput.focused = false;
+            OpenCardSubListModal((int)item.rowIndex, -1, ui.In().mx, ui.In().my);
             host.Invalidate();
         }
 
@@ -2810,6 +2847,9 @@ void LibraryView::DrawCardGrid(Renderer& r, Ui& ui, const D2D1_RECT_F& list, Set
             m_chapterScroll = 0;
             m_chapterFilterTab = 0;
             m_chapterNeedsScrollToCurrent = true;
+            m_detailModalNeedsOpenStamp = true;
+            m_detailModalOpenX = ui.In().mx;
+            m_detailModalOpenY = ui.In().my;
             host.Invalidate();
         }
     }
@@ -2924,7 +2964,7 @@ void LibraryView::DrawLocalList(Renderer& r, Ui& ui, const D2D1_RECT_F& list, co
         if(click){m_localSelected=group.key;m_localDeletePath.clear();m_localDetailScroll=0;host.Invalidate();}
     }
     r.PopClip();DrawScrollbar(r,ui,body,contentH,host);
-    if(!m_localSelected.empty()){ui.ClearOcclusion();DrawLocalDetail(r,ui,list,host);}
+    if(!m_localSelected.empty()){ui.RestoreOcclusion(0);DrawLocalDetail(r,ui,list,host);}
 }
 
 void LibraryView::DrawLocalDetail(Renderer& r,Ui& ui,const D2D1_RECT_F& area,ShellHost& host){
@@ -3382,7 +3422,7 @@ void LibraryView::CheckSingleChapter(const std::string& seriesKey, const std::st
     });
 }
 
-void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, Library& lib, ShellHost& host, Settings& set) {
+void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, Library& lib, ShellHost& host, Settings& set, double now) {
     if (m_selectedRowIndex < 0 || (size_t)m_selectedRowIndex >= m_rows.size()) {
         m_selectedRowIndex = -1;
         m_cardMode = 0;
@@ -3395,14 +3435,28 @@ void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, L
     // Dim background
     r.Fill(area, theme::Black, 0.65f);
 
+    auto detailBackdropClicked = [&](uint32_t bdId, const D2D1_RECT_F& cardRc) -> bool {
+        if (now > 0.0 && !m_detailModalWasOpen) return false;
+        if (now > 0.0 && m_detailModalOpenedAt > 0.0 && (now - m_detailModalOpenedAt) < 0.45 &&
+            m_detailModalOpenX >= 0.0f &&
+            std::hypot(ui.In().mx - m_detailModalOpenX, ui.In().my - m_detailModalOpenY) <= 36.0f * s) {
+            return false;
+        }
+        const size_t occBefore = ui.OcclusionCount();
+        ui.Occlude(cardRc);
+        const bool clicked = ui.Button(bdId, area);
+        ui.RestoreOcclusion(occBefore);
+        return clicked;
+    };
+
     // ---------------------- MOD 1: BOLUM LISTESI (GECMIS & OKUNMAMIS) ----------------------
     if (m_cardMode == 1) {
         const float cardW = std::min(720.0f * s, RcW(area) - 40.0f * s);
         const float cardH = std::min(600.0f * s, RcH(area) - 40.0f * s);
         const D2D1_RECT_F card = RcWH(area.left + (RcW(area) - cardW) * 0.5f, area.top + (RcH(area) - cardH) * 0.5f, cardW, cardH);
 
-        // Kart disina basilinca kapat
-        if (ui.In().pressed && !RcHit(card, ui.In().mx, ui.In().my)) {
+        // Kart disina tiklaninca kapat (cift tiklama / ayni kare acilis korumali)
+        if (detailBackdropClicked(Id("card.ch.backdrop"), card)) {
             m_selectedRowIndex = -1;
             m_cardMode = 0;
             host.Invalidate();
@@ -3443,11 +3497,7 @@ void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, L
         }
         const auto subListHeaderRc = RcWH(openWebHeaderRc.left - 34 * s, closeRc.top, 26 * s, 26 * s);
         if (w::IconButton(r, ui, Id("card.ch.sublists"), subListHeaderRc, Icon::Folder, 16 * s, i18n::Literal(L"Alt Listeler"))) {
-            m_cardSubListPrevMode = 1;
-            m_cardMode = 2;
-            m_cardSubListsScroll = 0.0f;
-            m_cardSubListInput.Clear();
-            m_cardSubListInput.focused = false;
+            OpenCardSubListModal(m_selectedRowIndex, 1, ui.In().mx, ui.In().my);
             host.Invalidate();
             return;
         }
@@ -3565,7 +3615,7 @@ void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, L
         const float searchLeft = card.left + 20.0f * s;
         const float searchW = std::max(120.0f * s, sortRc.left - 8.0f * s - searchLeft);
         const D2D1_RECT_F searchRc = RcWH(searchLeft, cy, searchW, ctrlH);
-        m_chapterSearch.Draw(r, ui, Id("card.ch.search"), searchRc, i18n::Literal(L"Bölüm ara..."), true, 0.0);
+        m_chapterSearch.Draw(r, ui, Id("card.ch.search"), searchRc, i18n::Literal(L"Bölüm ara..."), true, now);
 
         cy += ctrlH + 12.0f * s + (narrow?40*s:0);
         r.Line(card.left + 20.0f * s, cy, card.right - 20.0f * s, cy, theme::Border, 1.0f * s, 0.4f);
@@ -3875,7 +3925,7 @@ void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, L
         const float cardH = std::min(520.0f * s, RcH(area) - 40.0f * s);
         const D2D1_RECT_F card = RcWH(area.left + (RcW(area) - cardW) * 0.5f, area.top + (RcH(area) - cardH) * 0.5f, cardW, cardH);
 
-        if (ui.In().pressed && !RcHit(card, ui.In().mx, ui.In().my)) {
+        if (detailBackdropClicked(Id("card.sl.backdrop"), card)) {
             m_selectedRowIndex = -1;
             m_cardMode = 0;
             m_cardSubListInput.focused = false;
@@ -3919,7 +3969,8 @@ void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, L
         const float barH = 34.0f * s;
         const D2D1_RECT_F createBtnRc = RcWH(card.right - 20.0f * s - createW, barY, createW, barH);
         const D2D1_RECT_F inputRc = Rc(card.left + 20.0f * s, barY, createBtnRc.left - 8.0f * s, barY + barH);
-        m_cardSubListInput.Draw(r, ui, Id("card.sl.input"), inputRc, i18n::Literal(L"Yeni alt liste oluştur ve bu mangayı ekle..."), false, 0.0);
+        m_cardSubListInput.Draw(r, ui, Id("card.sl.input"), inputRc, i18n::Literal(L"Yeni alt liste oluştur ve bu mangayı ekle..."), false, now);
+        m_cardSubListInput.focused = true;
 
         const bool createClicked = w::TextButton(r, ui, Id("card.sl.create"), createBtnRc, i18n::Literal(L"Oluştur"), true);
         if (createClicked || m_cardSubListSubmitPending) {
@@ -3939,6 +3990,7 @@ void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, L
                 }
                 lib.SetGroupSubList(targetKeys, targetList, true);
                 m_cardSubListInput.Clear();
+                m_cardSubListInput.focused = true;
                 m_rowsRev = 0;
                 m_displayDirty = true;
                 RebuildRows(lib);
@@ -3946,6 +3998,9 @@ void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, L
                 host.Toast(i18n::Literal(L"Alt liste oluşturuldu."));
                 host.Invalidate();
                 return;
+            } else if (createClicked) {
+                m_cardSubListInput.focused = true;
+                host.Toast(i18n::Literal(L"Lütfen alt liste adını yazın."));
             }
         }
 
@@ -4028,8 +4083,8 @@ void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, L
     const float cardH = std::min(RcH(area)-40*s,std::min(560.0f * s, 220.0f * s + extraH));
     const D2D1_RECT_F card = RcWH(area.left + (RcW(area) - cardW) * 0.5f, area.top + (RcH(area) - cardH) * 0.5f, cardW, cardH);
 
-    // Kart disina basilinca kapat
-    if (ui.In().pressed && !RcHit(card, ui.In().mx, ui.In().my)) {
+    // Kart disina tiklaninca kapat
+    if (detailBackdropClicked(Id("card.m0.backdrop"), card)) {
         m_selectedRowIndex = -1;
         m_cardMode = 0;
         host.Invalidate();
@@ -4109,11 +4164,7 @@ void LibraryView::DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, L
     if (RcW(subListsMode0Rc) >= 60.0f * s) {
         const std::wstring slBtnLbl = L"📁 " + std::wstring(i18n::Literal(L"Alt Listeler"));
         if (w::TextButton(r, ui, Id("card.sublists"), subListsMode0Rc, slBtnLbl, !row.cats.empty())) {
-            m_cardSubListPrevMode = 0;
-            m_cardMode = 2;
-            m_cardSubListsScroll = 0.0f;
-            m_cardSubListInput.Clear();
-            m_cardSubListInput.focused = false;
+            OpenCardSubListModal(m_selectedRowIndex, 0, ui.In().mx, ui.In().my);
             host.Invalidate();
             return;
         }
@@ -5296,14 +5347,17 @@ void LibraryView::DrawSourceHealth(Renderer& r, Ui& ui, const D2D1_RECT_F& list,
     auto statuses = engine::MirrorEngine::Instance().GetSourceStatuses();
     const size_t failures = std::count_if(statuses.begin(), statuses.end(), [](const auto& st) { return !st.success; });
     const float topH = 38 * s;
-    const auto toggleRc = RcWH(list.right - 340*s, list.top, 155*s, topH);
+    const auto repRc = RcWH(list.right - 180*s, list.top, 180*s, topH);
+    if (w::TextButton(r, ui, Id("health.reports"), repRc, i18n::Literal(L"🚩 Hata Raporu Logu"), true)) host.OpenErrorReportLog();
+    ui.Tip(Id("health.reports"), i18n::Literal(L"Tekil yerel manga hata raporları dosyasını aç (logs/manga_error_reports.log)"), repRc);
+    const auto logRc = RcWH(repRc.left - 173*s, list.top, 165*s, topH);
+    if (w::TextButton(r, ui, Id("health.logs"), logRc, i18n::Literal(L"Log Klasörünü Aç"), false)) host.OpenDataFolder();
+    const auto toggleRc = RcWH(logRc.left - 163*s, list.top, 155*s, topH);
     if (w::TextButton(r, ui, Id("health.filter"), toggleRc, m_onlyFailedSources ? i18n::Literal(L"Tüm Denetimler") : i18n::Literal(L"Yalnız Hatalar"), false)) {
         m_onlyFailedSources = !m_onlyFailedSources;
         m_scroll[kHealth] = 0;
         host.Invalidate();
     }
-    const auto logRc = RcWH(list.right - 175*s, list.top, 175*s, topH);
-    if (w::TextButton(r, ui, Id("health.logs"), logRc, i18n::Literal(L"Log Klasörünü Aç"), false)) host.OpenDataFolder();
     r.Text(std::to_wstring(failures) + i18n::Literal(L" hatalı işlem / ") + std::to_wstring(statuses.size()) + i18n::Literal(L" kayıtlı denetim"), Rc(list.left, list.top, toggleRc.left - 8*s, list.top + topH), theme::Text, 14*s);
     const auto body = Rc(list.left, list.top + 50*s, list.right, list.bottom);
     std::erase_if(statuses, [&](const auto& st) { return m_onlyFailedSources && st.success; });

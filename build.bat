@@ -69,6 +69,7 @@ cl /nologo /W3 /O2 /Oi /GL /MT /EHsc /std:c++20 /utf-8 /Zc:__cplusplus ^
     src\main.cpp ^
     src\core\Paths.cpp ^
     src\core\Log.cpp ^
+    src\core\IssueReporter.cpp ^
     src\core\Settings.cpp ^
     src\core\I18n.cpp ^
     src\core\FileIo.cpp ^

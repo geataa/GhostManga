@@ -1164,6 +1164,7 @@ void ReaderView::DrawHud(Renderer& r, Ui& ui, double now) {
     defs.push_back({ Sep, 0, Icon::Menu, S::AppName, false, true, 9, 5 });
     defs.push_back({ Btn, Id("hud.bm"),      Icon::Star,         S::Bookmark,        false, true, 40, 5 });
     defs.push_back({ Btn, Id("hud.dl"),      Icon::Download,     S::DownloadChapter, false, true, 40, 5 });
+    defs.push_back({ Btn, Id("hud.report"),  Icon::Info,         S::AppName,         false, true, 40, 5 });
     defs.push_back({ Btn, Id("hud.sidebar"), Icon::Menu,         S::AppName,         m_sidebarOpen, true, 40, 6 });
     defs.push_back({ Btn, Id("hud.gear"),    Icon::Sliders,      S::ReaderSettings,  m_popOpen, true, 40, 6 });
     defs.push_back({ Count, Id("hud.count"), Icon::Menu,         S::Page,            false, true, 0, 6 });
@@ -1250,6 +1251,7 @@ void ReaderView::DrawHud(Renderer& r, Ui& ui, double now) {
             if (live) {
                 std::wstring tipText = T(d.tip);
                 if (d.id == Id("hud.sidebar")) tipText = i18n::Literal(L"Okuma Menüsü (M)");
+                else if (d.id == Id("hud.report")) tipText = i18n::Literal(L"🚩 Hata Bildir (Sayfa yüklenmeme / eksik sayfa)");
                 clicked = w::IconButton(r, ui, d.id, rc, d.icon, 20.0f * s, tipText, d.active, d.enabled, a);
             } else {
                 DrawIcon(r, d.icon, rc, 20.0f * s, d.enabled ? theme::Text : theme::TextMuted, a);
@@ -1279,6 +1281,11 @@ void ReaderView::DrawHud(Renderer& r, Ui& ui, double now) {
         else if (d.id == Id("hud.dl")) {
             if (m_host) {
                 m_host->DownloadChapter(m_dir, m_series, m_chapter);
+            }
+        }
+        else if (d.id == Id("hud.report")) {
+            if (m_host) {
+                m_host->OpenIssueReportModal();
             }
         }
         else if (d.id == Id("hud.sidebar")) {
@@ -1609,7 +1616,15 @@ void ReaderView::DrawRightSidebar(Renderer& r, Ui& ui, const D2D1_RECT_F& sbRc, 
         if (m_host) m_host->OpenCurrentInDefaultBrowser();
     }
     ui.Tip(Id("sb.openweb"), i18n::Literal(L"Bu bölümü/mangayı sistemin varsayılan tarayıcısında aç"), openWebRc);
-    curY += 32.0f * s + 18.0f * s;
+    curY += 32.0f * s + 8.0f * s;
+
+    // [ 🚩 Hata Bildir ] — Eksik sayfa / sayfa yuklenmeme bildirim modali
+    const D2D1_RECT_F reportRc = RcWH(sbRc.left + pad, curY, contentW, 32.0f * s);
+    if (w::TextButton(r, ui, Id("sb.report"), reportRc, i18n::Literal(L"🚩 Hata Bildir"), false)) {
+        if (m_host) m_host->OpenIssueReportModal();
+    }
+    ui.Tip(Id("sb.report"), i18n::Literal(L"Sayfa yüklenmeme / eksik sayfa hatasını yerel loga veya GitHub'a bildir"), reportRc);
+    curY += 32.0f * s + 16.0f * s;
 
     // 9. Yukleme Durumu ve Ilerleme
     size_t totalP = m_pages.size();

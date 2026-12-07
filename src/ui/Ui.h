@@ -44,6 +44,10 @@ public:
 
     void Occlude(const D2D1_RECT_F& r) { m_occ.push_back(r); }
     void ClearOcclusion() { m_occ.clear(); }
+    size_t OcclusionCount() const { return m_occ.size(); }
+    void RestoreOcclusion(size_t count) {
+        if (count < m_occ.size()) m_occ.resize(count);
+    }
 
     bool Over(const D2D1_RECT_F& r) const {
         if (!RcHit(r, m_in.mx, m_in.my)) return false;

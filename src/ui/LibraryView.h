@@ -103,12 +103,39 @@ public:
             m_displayDirty = true;
         }
     }
-    void OpenCreateSubListModal() {
+    bool HasOpenOverlay() const {
+        return m_subListModalMode > 0 || m_selectedRowIndex >= 0 || m_chDropdownOpen ||
+               m_resetConfirmStep > 0 || m_sortMenuOpen || (m_tab == kLocal && !m_localSelected.empty());
+    }
+    void OpenCreateSubListModal(float triggerX = -1.0f, float triggerY = -1.0f) {
         m_tab = kSeries;
+        m_selectedRowIndex = -1;
+        m_cardMode = 0;
+        m_chDropdownOpen = false;
+        m_sortMenuOpen = false;
+        m_resetConfirmStep = 0;
         m_subListModalMode = 1;
         m_subListSubmitPending = false;
         m_subListInput.Clear();
         m_subListInput.focused = true;
+        m_subListModalNeedsOpenStamp = true;
+        m_subListModalOpenX = triggerX;
+        m_subListModalOpenY = triggerY;
+    }
+    void OpenCardSubListModal(int rowIndex, int prevMode, float triggerX = -1.0f, float triggerY = -1.0f) {
+        m_chDropdownOpen = false;
+        m_sortMenuOpen = false;
+        m_subListModalMode = 0;
+        m_selectedRowIndex = rowIndex;
+        m_cardMode = 2;
+        m_cardSubListPrevMode = prevMode;
+        m_cardSubListsScroll = 0.0f;
+        m_cardSubListSubmitPending = false;
+        m_cardSubListInput.Clear();
+        m_cardSubListInput.focused = true;
+        m_detailModalNeedsOpenStamp = true;
+        m_detailModalOpenX = triggerX;
+        m_detailModalOpenY = triggerY;
     }
 
 private:
@@ -268,7 +295,7 @@ private:
     bool m_displayDirty = true;
     uint32_t m_itemsRowsRev = 0xFFFFFFFF;
     int m_selectedRowIndex = -1;
-    void DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, Library& lib, ShellHost& host, Settings& set);
+    void DrawDetailCard(Renderer& r, Ui& ui, const D2D1_RECT_F& area, Library& lib, ShellHost& host, Settings& set, double now = 0.0);
 
     // Bolum Listesi (Gecmis ve Okunmamis Bolumler)
     struct ChapterItem {
@@ -335,6 +362,16 @@ private:
     float m_cardSubListsScroll = 0.0f;
     float m_cardSubListsMaxScroll = 0.0f;
     int m_cardSubListPrevMode = 0;
+    bool m_subListModalWasOpen = false;
+    bool m_subListModalNeedsOpenStamp = false;
+    double m_subListModalOpenedAt = 0.0;
+    float m_subListModalOpenX = -1.0f;
+    float m_subListModalOpenY = -1.0f;
+    bool m_detailModalWasOpen = false;
+    bool m_detailModalNeedsOpenStamp = false;
+    double m_detailModalOpenedAt = 0.0;
+    float m_detailModalOpenX = -1.0f;
+    float m_detailModalOpenY = -1.0f;
 
     // Surukle & Birak (Drag & Drop -> Alt Liste veya Grup Basligi)
     struct SubListDropTarget {

@@ -68,6 +68,10 @@ struct Settings {
     std::vector<std::wstring> siteLanguages; // empty: all languages
     std::vector<std::wstring> hiddenSites;
 
+    // Hata Bildirimi (Yerel tekil log + GitHub Issue gonderimi)
+    std::wstring githubRepo = L"geataa/GhostManga";
+    std::wstring githubToken;             // opsiyonel PAT; bos ise onceden doldurulmus GitHub sayfasi acilir
+
     bool Load(const std::wstring& path);
     bool Save() const;
     void PushRecent(const std::wstring& dir);
